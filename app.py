@@ -5784,6 +5784,33 @@ def nombre_lugar(texto):
     return titulo.replace("Diris", "DIRIS")
 
 
+ERRORES_DENGUE = {}     # último error de cada callback del dengue (se ve en /dengue-estado)
+PRUEBAS_DENGUE = {}     # funciones de la página, para probarlas desde /dengue-estado
+
+
+def seguro(funcion):
+    """Si un callback del dengue falla: anota el error (en los logs de Render y en /dengue-estado) y deja la página
+    como estaba, en vez de dejar todo en blanco."""
+    import functools
+    import traceback
+
+    @functools.wraps(funcion)
+    def envoltura(*args):
+        try:
+            resultado = funcion(*args)
+            ERRORES_DENGUE.pop(funcion.__name__, None)
+            return resultado
+        except Exception as error:
+            from dash.exceptions import PreventUpdate
+            if isinstance(error, PreventUpdate):
+                raise
+            texto = traceback.format_exc()
+            ERRORES_DENGUE[funcion.__name__] = f"{ahora_lima():%d/%m/%Y %H:%M} {texto}"
+            print(f"[dengue] error en {funcion.__name__}:\n{texto}", flush=True)
+            raise PreventUpdate
+    return envoltura
+
+
 def registrar_callbacks_dengue(app, den, geo_dptos):
     from functools import lru_cache
     nacional, anio = den["nacional"], den["anio"]
@@ -5827,9 +5854,12 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                   Output("dengue-dist", "disabled"), Output("dengue-nivel", "value"),
                   Input("dengue-dpto", "value"), Input("dengue-prov", "value"), Input("dengue-dist", "value"),
                   Input("dengue-graf-2", "clickData"), Input("dengue-btn-reiniciar", "n_clicks"),
-                  State("dengue-nivel", "value"))
+                  State("dengue-nivel", "value"), prevent_initial_call=True)   # al abrir, todo ya está en «todo el Perú»
+    @seguro
     def ubicar_dengue(dep, prov, dist, clic, _n, nivel):
-        origen = ctx.triggered_id
+        return ubicar_logica(ctx.triggered_id, dep, prov, dist, clic, nivel)
+
+    def ubicar_logica(origen, dep, prov, dist, clic, nivel):
         dep = dep if dep in ambitos else nacional
         if origen == "dengue-btn-reiniciar":
             dep, prov, dist, nivel = nacional, None, None, "departamentos"
@@ -5878,6 +5908,7 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                   + [Output(f"dengue-kpi-{k}-{parte}", "children") for k in tarjetas
                      for parte in ("titulo", "valor", "nota")],
                   Input("dengue-dpto", "value"), Input("dengue-prov", "value"), Input("dengue-dist", "value"))
+    @seguro
     def actualizar_resumen_dengue(dep, prov, dist):
         dep = dep if dep in ambitos else nacional
         d = dep_de(dep)
@@ -5958,6 +5989,7 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
     @app.callback(Output("dengue-graf-1", "figure"), Output("dengue-graf-1-titulo", "children"),
                   Output("dengue-graf-1-unidad", "children"), Output("dengue-graf-1-nota", "children"),
                   Input("dengue-indicador", "value"), Input("dengue-dpto", "value"))
+    @seguro
     def actualizar_evolucion_dengue(indicador, dep):
         serie = ambito_semanal(den, dep if dep in ambitos else nacional)
         lugar = "Perú" if serie == nacional else etiqueta_ambito(serie, nacional)
@@ -6024,9 +6056,13 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                       (3, "", "figure"), (3, "-titulo", "children"), (3, "-unidad", "children"))],
                   Input("dengue-indicador", "value"), Input("dengue-nivel", "value"), Input("dengue-dpto", "value"),
                   Input("dengue-prov", "value"), Input("dengue-dist", "value"))
+    @seguro
     def actualizar_mapa_dengue(indicador, nivel, dep, prov, dist):
         dep = dep if dep in ambitos else nacional
         return list(mapa_y_ranking(indicador, nivel, dep, prov or None, dist or None))
+
+    PRUEBAS_DENGUE.update(ubicar=ubicar_logica, resumen=actualizar_resumen_dengue,
+                          evolucion=actualizar_evolucion_dengue, mapa=actualizar_mapa_dengue, nacional=nacional)
 
 # =============================================================================
 # 7. EJECUTAR
@@ -6059,6 +6095,35 @@ def revisar_pronostico_al_visitar():   # cada visita revisa si toca traer el pro
         revisar_pronostico()
     except Exception:
         pass
+
+
+@server.route("/dengue-estado")
+def estado_dengue():
+    """Para revisar la página del dengue sin el navegador: prueba cada parte y muestra el error si lo hay."""
+    import traceback
+    from flask import jsonify
+    if DENGUE is None:
+        return jsonify({"dengue": "no se cargó: falta el Excel CDC_Dengue_*.xlsx junto a app.py o no se pudo leer"})
+    p = PRUEBAS_DENGUE
+    nac = p.get("nacional")
+    pruebas = {
+        "ubicacion (elegir Piura)": lambda: p["ubicar"]("dengue-dpto", "PIURA", None, None, None, "departamentos"),
+        "tarjetas (Perú)": lambda: p["resumen"].__wrapped__(nac, None, None),
+        "grafico 1 (contagios)": lambda: p["evolucion"].__wrapped__("casos", nac),
+        "grafico 1 (defunciones)": lambda: p["evolucion"].__wrapped__("defunciones", nac),
+        "mapa por departamentos": lambda: p["mapa"].__wrapped__("casos", "departamentos", nac, None, None),
+        "mapa por distritos (Perú)": lambda: p["mapa"].__wrapped__("casos", "distritos", nac, None, None),
+    }
+    resultado = {"archivo": DENGUE["archivo"], "datos_al": f"{fecha_datos(DENGUE):%d/%m/%Y}",
+                 "distritos_en_mapa": len(DENGUE["geo_dist"]["features"]), "compresion": COMPRIMIR}
+    for nombre, prueba in pruebas.items():
+        try:
+            prueba()
+            resultado[nombre] = "ok"
+        except Exception:
+            resultado[nombre] = traceback.format_exc()[-1500:]
+    resultado["ultimos_errores_en_la_pagina"] = ERRORES_DENGUE or "ninguno"
+    return jsonify(resultado)
 
 
 @server.route("/pronostico-estado")
