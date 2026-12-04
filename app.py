@@ -32,6 +32,7 @@
 # =============================================================================
 
 import hashlib
+import io
 import json
 import math
 import os
@@ -103,6 +104,7 @@ ACTUALIZADO = {
     "costos": None,
     "pronostico": None,
     "dengue": None,
+    "sinpad": None,
 }
 RUTA_CLIMA = "/indices-mensuales"
 RUTA_ID = "/indice-desastres"
@@ -111,6 +113,7 @@ RUTA_LATAM = "/latam"
 RUTA_COSTOS = "/estimacion-costos"
 RUTA_PRONOSTICO = "/pronostico-climatico"
 RUTA_DENGUE = "/dengue"
+RUTA_SINPAD = "/emergencias-sinpad"
 SECCIONES = [
     {"ruta": RUTA_CLIMA, "icono": "ola", "lista": True,
      "titulo": "Índices climáticos mensuales",
@@ -122,6 +125,11 @@ SECCIONES = [
      "descripcion": "Seguimiento de las condiciones meteorológicas previstas a nivel nacional, con énfasis en "
                     "precipitaciones y temperaturas, a partir de información oficial del SENAMHI.",
      "etiquetas": ["SENAMHI", "Lluvias", "Temperatura"]},
+    {"ruta": RUTA_SINPAD, "icono": "alerta", "lista": True,
+     "titulo": "Emergencias registradas",
+     "descripcion": "Seguimiento diario, semanal y mensual de las emergencias registradas por el INDECI en el "
+                    "SINPAD, por peligro, nivel de emergencia y ubicación.",
+     "etiquetas": ["SINPAD", "INDECI", "Nivel de emergencia"]},
     {"ruta": RUTA_DENGUE, "icono": "virus", "lista": True,
      "titulo": "Seguimiento del dengue",
      "descripcion": "Seguimiento semanal de los casos y defunciones por dengue a nivel nacional, departamental y "
@@ -460,7 +468,36 @@ COLORES_DENGUE = {"confirmado": "#B42318", "probable": "#F5A48B", "anterior": "#
                   "sin signos": "#F5A48B", "con signos": "#D9452B", "grave": "#6B0A0A",
                   "femenino": "#C2185B", "masculino": "#1F6FB2"}
 INDICADORES_DENGUE = {"casos": ("Contagios", "personas"), "defunciones": ("Defunciones", "alerta")}
-NIVELES_MAPA_DENGUE = {"departamentos": ("Departamentos", "mapa"), "distritos": ("Distritos", "cuadricula")}
+NIVELES_MAPA_DENGUE = {"division": ("Departamentos", "mapa"), "distritos": ("Distritos", "cuadricula")}
+
+
+# ---- 1.10 Emergencias (SINPAD del INDECI) --------------------------------------------------------------
+# Tu PC (Programador de tareas: 8:00, 12:00, 16:00 y 20:00) lee el SINPAD y sube el historial
+# sinpad_emergencias.csv a GitHub (main), junto a este app.py. El tablero lo lee de esta carpeta al arrancar y,
+# cada SINPAD_REVISAR_MINUTOS, revisa en GitHub si ya hay uno más nuevo (así se ve aunque Render no vuelva a
+# publicar). Si no está el CSV, usa el Excel más reciente que empiece con sinpad_emergencias.
+URL_SINPAD = "https://raw.githubusercontent.com/rotput/dashboard_ri_ird/main/sinpad_emergencias.csv"
+# Hora de la última consulta al SINPAD: sale del mensaje con que tu PC sube el archivo («SINPAD 04/12/2026 17:41»)
+URL_SINPAD_SUBIDA = "https://api.github.com/repos/rotput/dashboard_ri_ird/commits?path=sinpad_emergencias.csv&per_page=1"
+SINPAD_REVISAR_MINUTOS = 30
+ARCHIVO_SINPAD_CSV = os.path.join(CARPETA, "sinpad_emergencias.csv")
+PATRON_SINPAD_EXCEL = "sinpad_emergencias"          # cualquier Excel que empiece así (el más reciente)
+FUENTE_SINPAD = "Fuente: INDECI, SINPAD (lista de emergencias). Elaboración: DRF-VMH."
+PERIODOS_SINPAD = {"dia": "Día", "semana": "Semana", "mes": "Mes"}
+PERIODO_INICIAL_SINPAD = "mes"
+# Colores de cada nivel de emergencia (como los registra el SINPAD: Nivel 1 a Nivel 5)
+COLORES_NIVEL = {1: "#FECC5C", 2: "#FD8D3C", 3: "#E31A1C", 4: "#9E0142", 5: "#4A0024"}
+# Mapa por número de emergencias: (desde, nombre en la leyenda, color)
+CLASES_CONTEO_SINPAD = [(1, "1 emergencia", "#FCD5C5"), (2, "2 a 4", "#FB9A7A"), (5, "5 a 9", "#EF5A3C"),
+                        (10, "10 a 19", "#C11B1F"), (20, "20 a más", "#6F0B12")]
+MODOS_SINPAD = {"conteo": ("N.º de emergencias", "ranking"), "nivel": ("Nivel más alto", "alerta")}
+TOP_PELIGROS = 10
+# Nombres del SINPAD que no son los del mapa: (departamento, provincia) -> provincia del mapa
+ALIAS_PROVINCIAS_SINPAD = {
+    ("LIMA", "LIMA METROPOLITANA"): "LIMA", ("ICA", "NASCA"): "NAZCA",
+    ("CALLAO", "PROV. CONST. DEL CALLAO"): "CALLAO", ("CALLAO", "PROVINCIA CONSTITUCIONAL DEL CALLAO"): "CALLAO",
+    ("LORETO", "PUTUMAYO"): "MAYNAS",       # provincia creada en 2014 (en el mapa sigue dentro de Maynas)
+}
 
 
 # =============================================================================
@@ -1354,8 +1391,9 @@ def descargar_geojson(url, ruta):
 
 
 def simplificar_provincias(geo, decimales=2):
-    """Mapa de provincias más liviano (coordenadas con 2 decimales, ~1 km) para que el tablero cargue rápido."""
-    rasgos = []
+    """Mapa de provincias más liviano (coordenadas con 2 decimales, ~1 km) para que el tablero cargue rápido.
+    Una sola figura por provincia."""
+    rasgos = {}
     for f in geo["features"]:
         p, g = f["properties"], f.get("geometry")
         if not g:
@@ -1376,12 +1414,21 @@ def simplificar_provincias(geo, decimales=2):
                     break
             if anillos:
                 nuevos.append(anillos)
-        if nuevos:
-            rasgos.append({"type": "Feature", "geometry": {"type": "MultiPolygon", "coordinates": nuevos},
-                           "properties": {"IDPROV": str(p.get("FIRST_IDPR") or p.get("IDPROV")),
-                                          "NOMBPROV": p.get("NOMBPROV", ""),
-                                          "NOMBDEP": normalizar(p.get("FIRST_NOMB") or p.get("NOMBDEP"))}})
-    return {"type": "FeatureCollection", "features": rasgos}
+        if not nuevos:
+            continue
+        clave = str(p.get("FIRST_IDPR") or p.get("IDPROV"))
+        if clave in rasgos:   # la misma provincia en otra pieza: se junta (el mapa solo pintaría la primera)
+            rasgos[clave]["geometry"]["coordinates"] += nuevos
+            continue
+        nombre = p.get("NOMBPROV", "")
+        rasgos[clave] = {"type": "Feature", "geometry": {"type": "MultiPolygon", "coordinates": nuevos},
+                         "properties": {"IDPROV": clave, "NOMBPROV": CORREGIR_PROVINCIAS.get(nombre, nombre),
+                                        "NOMBDEP": normalizar(p.get("FIRST_NOMB") or p.get("NOMBDEP"))}}
+    return {"type": "FeatureCollection", "features": list(rasgos.values())}
+
+
+# Nombres mal escritos en el mapa de provincias (Piura y Víctor Fajardo vienen en dos piezas, una con error)
+CORREGIR_PROVINCIAS = {"PUIRA": "PIURA", "VICTOR FAFARDO": "VICTOR FAJARDO"}
 
 
 _MAPAS_PRONOSTICO = {"provincias": None, "distritos": None, "lugares": {}}   # se calculan una sola vez
@@ -2110,6 +2157,275 @@ def resumen_dengue(den, amb):
         r["incidencia"] = fila["incidencia"]
     r["letalidad"] = (r["def"] / r["casos"] * 100) if r["casos"] and r["def"] is not None else None
     return r
+
+# ---- 3.9 Emergencias (SINPAD) ---------------------------------------------------------------------------
+_SINPAD = {"datos": None, "revisado": 0.0, "actualizando": False, "error": "", "firma": None}
+_CANDADO_SINPAD = threading.Lock()
+
+
+def _columna_sinpad(df, *palabras):
+    """La columna cuyo nombre tiene todas esas palabras (sin tildes ni mayúsculas), o None."""
+    for c in df.columns:
+        nombre = normalizar(c).lower()
+        if all(p in nombre for p in palabras):
+            return df[c]
+    return None
+
+
+def leer_texto_sinpad(texto):
+    """CSV del historial. Su primera línea dice cuándo se consultó el SINPAD: «# Consulta SINPAD: 27/11/2026 18:00»."""
+    texto = texto.lstrip("﻿")
+    consulta = None
+    if texto.startswith("#"):
+        primera, texto = (texto.split("\n", 1) + [""])[:2]
+        consulta = primera.split(":", 1)[1].strip() if ":" in primera else None
+    return pd.read_csv(io.StringIO(texto)), consulta
+
+
+def preparar_sinpad(crudo, origen, actualizado):
+    """Una fila por emergencia: código, peligro, lugar (con su provincia del mapa), fecha y nivel."""
+    df = crudo.copy()
+    df.columns = df.columns.astype(str).str.strip()
+    if "Provincia" in df.columns and "Distrito" in df.columns:          # historial (columnas separadas)
+        dep, prov, dist = df["Departamento"], df["Provincia"], df["Distrito"]
+    else:                                                               # Excel del scraper: «DEP/PROV/DIST»
+        u = _columna_sinpad(df, "departamento").astype(str).str.split("/", n=2, expand=True)
+        u = u.reindex(columns=[0, 1, 2])
+        dep, prov, dist = u[0], u[1], u[2]
+    fecha = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns]")
+    for c in [c for c in df.columns if normalizar(c).lower().startswith("fecha")]:   # la 1.ª: «Fecha y Hora de Evento»
+        texto_fecha = df[c].astype(str).str.strip()
+        for formato in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y",
+                        "%Y-%m-%d"):
+            fecha = fecha.fillna(pd.to_datetime(texto_fecha, format=formato, errors="coerce"))
+    estado = _columna_sinpad(df, "estado")
+    t = pd.DataFrame({
+        "codigo": pd.to_numeric(_columna_sinpad(df, "codigo"), errors="coerce"),
+        "peligro": _columna_sinpad(df, "peligro").fillna("").astype(str).str.strip().str.upper(),
+        "dep_sinpad": dep.fillna("").astype(str).str.strip(),
+        "provincia": prov.fillna("").astype(str).str.strip(),
+        "distrito": dist.fillna("").astype(str).str.strip(),
+        "fecha": fecha,
+        "nivel": pd.to_numeric(_columna_sinpad(df, "nivel").astype(str).str.extract(r"(\d)")[0], errors="coerce"),
+        "estado": estado.fillna("").astype(str).str.strip().str.upper() if estado is not None else "",
+    })
+    t = t.dropna(subset=["codigo", "fecha"]).drop_duplicates(subset="codigo", keep="first").copy()
+    t["codigo"] = t["codigo"].astype("int64")
+    t["nivel"] = t["nivel"].fillna(0).astype(int)
+    t["dpto"] = [("LIMA" if d.startswith("LIMA") else d) for d in t["dep_sinpad"].map(normalizar)]
+    t["dia"] = t["fecha"].dt.normalize()
+    t["peligro_txt"] = t["peligro"].str.capitalize()
+    t["provincia_txt"] = t["provincia"].str.title().str.replace(" De ", " de ").str.replace(" Del ", " del ")
+    t["distrito_txt"] = t["distrito"].str.title().str.replace(" De ", " de ").str.replace(" Del ", " del ")
+    try:
+        geo_prov = geo_provincias()
+    except Exception:   # sin mapa: el tablero funciona igual, sin colores por provincia
+        geo_prov = {"type": "FeatureCollection", "features": []}
+    claves = {(f["properties"]["NOMBDEP"], normalizar(f["properties"]["NOMBPROV"])): f["properties"]["IDPROV"]
+              for f in geo_prov["features"]}
+    def id_provincia(dep, prov):
+        prov = normalizar(prov)
+        return claves.get((dep, ALIAS_PROVINCIAS_SINPAD.get((dep, prov), prov)))
+    t["idprov"] = [id_provincia(d, p) for d, p in zip(t["dpto"], t["provincia"])]
+    t = t.sort_values(["fecha", "codigo"], ascending=False).reset_index(drop=True)
+    if t.empty:
+        return None
+    return {"datos": t, "geo_prov": geo_prov,
+            "nombres_prov": {f["properties"]["IDPROV"]: f["properties"]["NOMBPROV"].title()
+                             for f in geo_prov["features"]},
+            "sin_mapa": int(t["idprov"].isna().sum()), "origen": origen, "actualizado": actualizado,
+            "desde": t["dia"].min(), "hasta": t["fecha"].max()}
+
+
+def _pedir_github(url, tiempo=15):
+    """Lee una dirección de GitHub. Si el repositorio fuera privado, en Render se pone la variable de entorno
+    GITHUB_TOKEN (un token de solo lectura)."""
+    cabeceras = {"User-Agent": "dashboard-ri-ird", "Cache-Control": "no-cache"}
+    if os.environ.get("GITHUB_TOKEN"):
+        cabeceras["Authorization"] = f"token {os.environ['GITHUB_TOKEN']}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=cabeceras), timeout=tiempo) as respuesta:
+        return respuesta.read().decode("utf-8-sig")
+
+
+def descargar_sinpad():
+    """Historial que tu PC sube a GitHub (main)."""
+    return _pedir_github(URL_SINPAD)
+
+
+def hora_consulta_sinpad():
+    """Fecha y hora (Lima) en que tu PC consultó el SINPAD por última vez, según el último cambio del archivo en
+    GitHub (su mensaje dice «SINPAD 04/12/2026 17:41»). None si GitHub no responde."""
+    try:
+        cambio = json.loads(_pedir_github(URL_SINPAD_SUBIDA, tiempo=8))[0]["commit"]
+        m = re.search(r"(\d{2}/\d{2}/\d{4} \d{2}:\d{2})", cambio.get("message", ""))
+        if m:
+            return m.group(1)
+        return (pd.Timestamp(cambio["committer"]["date"]) - pd.Timedelta(hours=5)).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return None
+
+
+def hora_archivo(ruta):
+    """Fecha y hora (Lima) en que se guardó el archivo en esta carpeta."""
+    return (pd.Timestamp(os.path.getmtime(ruta), unit="s") - pd.Timedelta(hours=5)).strftime("%d/%m/%Y %H:%M")
+
+
+def archivo_sinpad_local():
+    """sinpad_emergencias.csv o, si no está, el Excel más reciente que empiece con sinpad_emergencias."""
+    if os.path.exists(ARCHIVO_SINPAD_CSV):
+        return ARCHIVO_SINPAD_CSV
+    excels = sorted(n for n in os.listdir(CARPETA)
+                    if n.lower().startswith(PATRON_SINPAD_EXCEL) and n.lower().endswith(".xlsx"))
+    return os.path.join(CARPETA, excels[-1]) if excels else None
+
+
+def cargar_sinpad():
+    """Al arrancar: el historial de esta carpeta (rápido, sin internet). Si no hay archivo, el de GitHub.
+    Si no hay nada, None (la tarjeta de la portada sale «En preparación»)."""
+    ruta = archivo_sinpad_local()
+    if ruta is None:
+        try:
+            texto = descargar_sinpad()
+            crudo, consulta = leer_texto_sinpad(texto)
+            datos = preparar_sinpad(crudo, "github", consulta or hora_consulta_sinpad() or "—")
+            if datos is not None:
+                _SINPAD["error"], _SINPAD["firma"] = "", hashlib.md5(texto.encode("utf-8")).hexdigest()
+            return datos
+        except Exception as error:
+            _SINPAD["error"] = f"{type(error).__name__}: {error}"
+            return None
+    try:
+        if ruta.endswith(".csv"):
+            with open(ruta, "rb") as archivo:     # tal cual (igual que llega de GitHub), para comparar después
+                texto = archivo.read().decode("utf-8-sig")
+            _SINPAD["firma"] = hashlib.md5(texto.encode("utf-8")).hexdigest()
+            crudo, consulta = leer_texto_sinpad(texto)
+            consulta = consulta or hora_consulta_sinpad() or hora_archivo(ruta)
+        else:
+            crudo = pd.read_excel(ruta)
+            m = re.search(r"(\d{8})_(\d{4})", os.path.basename(ruta))   # sinpad_emergencias_20261127_160903.xlsx
+            consulta = (pd.to_datetime(m.group(1) + m.group(2), format="%Y%m%d%H%M").strftime("%d/%m/%Y %H:%M")
+                        if m else fecha_excel(ruta))
+        return preparar_sinpad(crudo, "archivo", consulta or "—")
+    except Exception as error:
+        _SINPAD["error"] += f" | archivo: {type(error).__name__}: {error}"
+        return None
+
+
+def iniciar_sinpad():
+    _SINPAD["datos"] = cargar_sinpad()
+    _SINPAD["revisado"] = time.time()
+    return _SINPAD["datos"]
+
+
+def sinpad_vigente():
+    return _SINPAD["datos"]
+
+
+def revisar_sinpad():
+    """Cada SINPAD_REVISAR_MINUTOS revisa en GitHub si hay un historial más nuevo (en segundo plano)."""
+    if time.time() - _SINPAD["revisado"] < SINPAD_REVISAR_MINUTOS * 60:
+        return
+    with _CANDADO_SINPAD:
+        if _SINPAD["actualizando"]:
+            return
+        _SINPAD["actualizando"] = True
+    threading.Thread(target=_actualizar_sinpad, daemon=True).start()
+
+
+def _actualizar_sinpad():
+    try:
+        texto = descargar_sinpad()
+        firma = hashlib.md5(texto.encode("utf-8")).hexdigest()
+        if firma != _SINPAD["firma"]:
+            crudo, consulta = leer_texto_sinpad(texto)
+            nuevo = preparar_sinpad(crudo, "github",
+                                    consulta or hora_consulta_sinpad() or ahora_lima().strftime("%d/%m/%Y %H:%M"))
+            if nuevo is not None:
+                _SINPAD["datos"], _SINPAD["firma"] = nuevo, firma
+        _SINPAD["error"] = ""
+    except Exception as error:   # se queda el historial anterior; se reintenta más tarde
+        _SINPAD["error"] = f"{type(error).__name__}: {error}"
+    finally:
+        _SINPAD["revisado"] = time.time()
+        _SINPAD["actualizando"] = False
+
+
+def periodo_rango(periodo, valor):
+    """Inicio (incluido) y fin (excluido) del día, la semana (lunes a domingo) o el mes que contiene esa fecha."""
+    fecha = pd.Timestamp(valor).normalize()
+    if periodo == "mes":
+        inicio = fecha.replace(day=1)
+        return inicio, inicio + pd.offsets.MonthBegin(1)
+    if periodo == "semana":
+        inicio = fecha - pd.Timedelta(days=fecha.weekday())
+        return inicio, inicio + pd.Timedelta(days=7)
+    return fecha, fecha + pd.Timedelta(days=1)
+
+
+def fecha_texto(fecha, con_dia=False, con_anio=True):
+    """2026-11-27 -> '27 de noviembre de 2026' (o 'viernes 27 de noviembre de 2026')."""
+    texto = f"{fecha.day} de {MESES[fecha.month - 1].lower()}" + (f" de {fecha.year}" if con_anio else "")
+    return f"{DIAS_SEMANA[fecha.weekday()].lower()} {texto}" if con_dia else texto
+
+
+def periodo_texto(periodo, valor):
+    """Para los títulos: 'noviembre de 2026', 'semana del 23 al 29 de noviembre de 2026' o 'viernes 27 de ...'."""
+    inicio, fin = periodo_rango(periodo, valor)
+    if periodo == "mes":
+        return f"{MESES[inicio.month - 1].lower()} de {inicio.year}"
+    if periodo == "semana":
+        ultimo = fin - pd.Timedelta(days=1)
+        if inicio.month == ultimo.month:
+            return f"semana del {inicio.day} al {fecha_texto(ultimo)}"
+        return f"semana del {fecha_texto(inicio, con_anio=inicio.year != ultimo.year)} al {fecha_texto(ultimo)}"
+    return fecha_texto(inicio, con_dia=True)
+
+
+def opciones_periodo(sin, periodo):
+    """Opciones del selector de fecha (la más reciente primero)."""
+    d0, d1 = sin["desde"], sin["hasta"].normalize()
+    opciones = []
+    if periodo == "mes":
+        for p in pd.period_range(d0, d1, freq="M")[::-1]:
+            inicio, fin = p.start_time, p.end_time.normalize()
+            etiqueta = f"{MESES[p.month - 1]} {p.year}"
+            if inicio < d0:
+                etiqueta += f" (desde el {d0:%d/%m})"
+            elif fin > d1:
+                etiqueta += f" (hasta el {d1:%d/%m})"
+            opciones.append({"label": etiqueta, "value": inicio.strftime("%Y-%m-%d")})
+    elif periodo == "semana":
+        lunes = d0 - pd.Timedelta(days=d0.weekday())
+        for inicio in pd.date_range(lunes, d1, freq="7D")[::-1]:
+            ultimo = inicio + pd.Timedelta(days=6)
+            mes_i, mes_f = MESES[inicio.month - 1][:3].lower(), MESES[ultimo.month - 1][:3].lower()
+            etiqueta = f"{inicio.day} {mes_i} – {ultimo.day} {mes_f} {ultimo.year}"
+            if ultimo > d1:
+                etiqueta += " (en curso)"
+            opciones.append({"label": etiqueta, "value": inicio.strftime("%Y-%m-%d")})
+    else:
+        for dia in pd.date_range(d0, d1)[::-1]:
+            opciones.append({"label": fecha_texto(dia, con_dia=True).capitalize(), "value": dia.strftime("%Y-%m-%d")})
+    return opciones
+
+
+def filtrar_sinpad(d, niveles, peligros, dpto):
+    """Filtros de la barra lateral. Sin nivel marcado = todos los niveles; sin peligro elegido = todos."""
+    if niveles and set(niveles) != set(COLORES_NIVEL):
+        d = d[d["nivel"].isin(niveles)]
+    if peligros:
+        d = d[d["peligro"].isin(peligros)]
+    if dpto not in (None, NACIONAL):
+        d = d[d["dpto"] == dpto]
+    return d
+
+
+def sinpad_del(sin, periodo, valor, niveles, peligros, dpto):
+    """Emergencias del periodo elegido, con los filtros."""
+    inicio, fin = periodo_rango(periodo, valor)
+    d = sin["datos"]
+    return filtrar_sinpad(d[(d["fecha"] >= inicio) & (d["fecha"] < fin)], niveles, peligros, dpto)
 
 # =============================================================================
 # 4. GRÁFICOS  (una función por gráfico; todas devuelven una figura de Plotly)
@@ -3541,12 +3857,80 @@ def grafico_mapa_departamentos_dengue(den, columna, decimales, sin_nombre, unida
     return aligerar_mapa(fig)
 
 
+def provincias_dengue(den, dep):
+    """Casos y defunciones de cada provincia del departamento (suma de sus distritos), con su nombre."""
+    piezas = {}
+    for f in geo_provincias()["features"]:   # una provincia puede venir en varias piezas: se juntan en una sola
+        if f["properties"]["NOMBDEP"] != dep:
+            continue
+        g = f["geometry"]
+        poligonos = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+        clave = f["properties"]["IDPROV"]
+        if clave in piezas:
+            piezas[clave]["geometry"]["coordinates"] += poligonos
+        else:
+            piezas[clave] = {"type": "Feature", "properties": dict(f["properties"]),
+                             "geometry": {"type": "MultiPolygon", "coordinates": list(poligonos)}}
+    geo = list(piezas.values())
+    d = den["distritos"][den["distritos"]["dpto"] == dep]
+    suma = d.assign(prov=d["ubigeo"].str[:4]).groupby("prov")[["casos", "defunciones"]].sum()
+    nombres = {}
+    for f in geo:   # una provincia puede venir en varias piezas: una fila por provincia
+        nombres.setdefault(f["properties"]["IDPROV"], _titulo(f["properties"]["NOMBPROV"]))
+    tabla = pd.DataFrame({"nombre": list(nombres.values())}, index=list(nombres))
+    tabla = tabla.join(suma).fillna({"casos": 0, "defunciones": 0})
+    return tabla, {"type": "FeatureCollection", "features": geo}
+
+
+def grafico_mapa_provincias_dengue(den, indicador, dep, geo_dptos):
+    """Gráfico 2 con un departamento elegido: solo ese departamento, dividido en sus provincias. El CDC no publica
+    la población por provincia, así que aquí se colorea por número de casos (o de defunciones)."""
+    tabla, geo = provincias_dengue(den, dep)
+    if tabla.empty:
+        return figura_vacia("No se pudo dibujar el mapa de provincias.")
+    col = "defunciones" if indicador == "defunciones" else "casos"
+    con, sin = tabla[tabla[col] > 0], tabla[tabla[col] <= 0]
+    fig = go.Figure()
+    if not sin.empty:
+        fig.add_trace(go.Choropleth(
+            geojson=geo, featureidkey="properties.IDPROV", locations=list(sin.index), z=[1] * len(sin), showscale=False,
+            colorscale=[[0, "#E3E6EA"], [1, "#E3E6EA"]], name=f"Sin {col}", showlegend=True,
+            marker=dict(line=dict(color="#ffffff", width=1)), customdata=sin["nombre"],
+            hovertemplate=f"<b>%{{customdata}}</b><br>Sin {col}<extra></extra>"))
+    if not con.empty:
+        fig.add_trace(go.Choropleth(
+            geojson=geo, featureidkey="properties.IDPROV", locations=list(con.index), z=con[col], zmin=0,
+            zmax=float(con[col].max()), colorscale=ESCALA_DENGUE, showlegend=False,
+            colorbar=dict(orientation="h", x=0.42, xanchor="center", y=-0.02, yanchor="top", len=0.62, thickness=12,
+                          outlinewidth=0, tickfont=dict(size=11, color=C["tinta"]), tickformat=",d"),
+            marker=dict(line=dict(color="#ffffff", width=1)), customdata=con["nombre"],
+            hovertemplate=f"<b>%{{customdata}}</b><br>%{{z:,.0f}} {col}<extra></extra>"))
+    fig.add_trace(go.Choropleth(   # borde del departamento
+        geojson=geo_dptos, featureidkey=CLAVE_GEOJSON, locations=[dep], z=[1], showscale=False,
+        colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], showlegend=False, hoverinfo="skip",
+        marker=dict(line=dict(color="#4f6377", width=1.6))))
+    centros = centroides(geo, "IDPROV")
+    lugares = [i for i in tabla.index if i in centros]
+    tope = float(con[col].max()) if not con.empty else 1
+    fig.add_trace(go.Scattergeo(
+        lon=[centros[i][0] for i in lugares], lat=[centros[i][1] for i in lugares], mode="text", showlegend=False,
+        hoverinfo="skip", text=[f"<b>{tabla.at[i, 'nombre']}<br>{numero(tabla.at[i, col])}</b>" for i in lugares],
+        textfont=dict(size=10, color=["#ffffff" if tabla.at[i, col] > tope * 0.55 else "#1b2733" for i in lugares])))
+    fig.update_geos(fitbounds="locations", visible=False, bgcolor="rgba(0,0,0,0)", projection_type="mercator")
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=36), dragmode=False, separators=SEPARADOR_DECIMAL + SEPARADOR_MILES,
+                      legend=dict(orientation="h", x=0.86, xanchor="center", y=-0.02, yanchor="top",
+                                  font=dict(size=11.5, color=C["tinta_3"])))
+    return aligerar_mapa(fig)
+
+
 def grafico_mapa_distritos_dengue(den, indicador, dep, prov, dist, geo_dptos):
     """Gráfico 2 por distritos (todo el Perú, un departamento o una provincia). Mismo formato que el mapa por
     departamentos: escala continua. Contagios: incidencia, con el mismo tope que el mapa por departamentos (los
     distritos que lo pasan se ven con el color más oscuro). Defunciones: número de defunciones."""
     rasgos = den["geo_dist"]["features"]
-    if prov:
+    if dist:
+        rasgos = [f for f in rasgos if f["properties"]["IDDIST"] == dist]
+    elif prov:
         rasgos = [f for f in rasgos if f["properties"]["IDDIST"][:4] == prov]
     elif dep != NACIONAL:
         rasgos = [f for f in rasgos if f["properties"]["NOMBDEP"] == dep]
@@ -3600,7 +3984,16 @@ def grafico_mapa_distritos_dengue(den, indicador, dep, prov, dist, geo_dptos):
             colorbar=dict(orientation="h", x=0.42, xanchor="center", y=-0.02, yanchor="top", len=0.62, thickness=12,
                           outlinewidth=0, tickfont=dict(size=11, color=C["tinta"])),
             customdata=[texto(i) for i in con], hovertemplate="%{customdata}<extra></extra>"))
-    if not prov:   # bordes de los departamentos (con una provincia elegida no: el mapa se acerca a la provincia)
+    if dist and con + cero:   # el distrito solo: su nombre y su valor encima
+        centro = centroides(geo, "IDDIST").get(dist)
+        if centro:
+            valor = datos.at[dist, columna] if dist in datos.index else None
+            fig.add_trace(go.Scattergeo(
+                lon=[centro[0]], lat=[centro[1]], mode="text", showlegend=False, hoverinfo="skip",
+                text=[f"<b>{nombres.get(dist, dist).split(' (')[0]}<br>"
+                      f"{'—' if valor is None or pd.isna(valor) else numero(valor, dec)}</b>"],
+                textfont=dict(size=13, color="#ffffff" if (valor or 0) > tope * 0.55 else "#1b2733")))
+    if not prov and not dist:   # bordes de los departamentos (con provincia o distrito no: el mapa se acerca)
         deps = ([dep] if dep != NACIONAL else [f["properties"]["NOMBDEP"] for f in geo_dptos["features"]])
         fig.add_trace(go.Choropleth(
             geojson=geo_dptos, featureidkey=CLAVE_GEOJSON, locations=deps, z=[1] * len(deps), showscale=False,
@@ -3635,6 +4028,155 @@ def aligerar_mapa(fig):
                 v = v.get(parte) if isinstance(v, dict) else None
             return str(v)
         capa.geojson = {"type": "FeatureCollection", "features": [f for f in geo["features"] if clave(f) in quiero]}
+    return fig
+
+
+# ---- 4.8 Emergencias (SINPAD) ------------------------------------------------------------
+def clase_conteo_sinpad(n):
+    """N.º de emergencias -> índice de CLASES_CONTEO_SINPAD."""
+    return max(i for i, (desde, _, _) in enumerate(CLASES_CONTEO_SINPAD) if n >= desde)
+
+
+def nivel_nombre(k):
+    return f"Nivel {k}" if k else "Sin nivel"
+
+
+def grafico_mapa_sinpad(sin, d, modo, dpto, geo_dptos):
+    """Gráfico 1: cada provincia según su número de emergencias o el nivel más alto registrado."""
+    rasgos = sin["geo_prov"]["features"]
+    if dpto != NACIONAL:
+        rasgos = [f for f in rasgos if f["properties"]["NOMBDEP"] == dpto]
+    geo = {"type": "FeatureCollection", "features": rasgos}
+    con_mapa = d.dropna(subset=["idprov"])
+    fig = go.Figure()
+    if not con_mapa.empty:
+        por_prov = con_mapa.groupby("idprov").agg(
+            n=("codigo", "size"), nivel=("nivel", "max"), dep=("dpto", "first"),
+            peligro=("peligro_txt", lambda s: s.value_counts().index[0]),
+            n_peligro=("peligro_txt", lambda s: int(s.value_counts().iloc[0])),
+            distritos=("distrito_txt", lambda s: ", ".join(s.value_counts().index[:4]) + (" …" if s.nunique() > 4 else "")))
+        por_prov["clase"] = (por_prov["n"].map(clase_conteo_sinpad) if modo == "conteo" else por_prov["nivel"])
+    else:
+        por_prov = pd.DataFrame(columns=["n", "nivel", "dep", "peligro", "n_peligro", "distritos", "clase"])
+    ids = [f["properties"]["IDPROV"] for f in rasgos]
+    sin_emergencia = [i for i in ids if i not in por_prov.index]
+    if sin_emergencia:
+        fig.add_trace(go.Choropleth(
+            geojson=geo, featureidkey="properties.IDPROV", locations=sin_emergencia, z=[1] * len(sin_emergencia),
+            showscale=False, colorscale=[[0, "#FFFFFF"], [1, "#FFFFFF"]], name="Sin emergencias",
+            showlegend=True, legendrank=2000, marker=dict(line=dict(color="#c3cdd8", width=0.6)),
+            customdata=[sin["nombres_prov"].get(i, "") for i in sin_emergencia],
+            hovertemplate="<b>%{customdata}</b><br>Sin emergencias registradas<extra></extra>"))
+    if modo == "conteo":
+        clases = [(i, nombre, color) for i, (_, nombre, color) in enumerate(CLASES_CONTEO_SINPAD)]
+    else:
+        clases = [(k, nivel_nombre(k), COLORES_NIVEL.get(k, "#BDBDBD")) for k in sorted(COLORES_NIVEL)]
+    for k, nombre, color in clases[::-1]:   # en la leyenda, de la clase más alta a la más baja
+        sub = por_prov[por_prov["clase"] == k]
+        if sub.empty:
+            continue
+        fig.add_trace(go.Choropleth(
+            geojson=geo, featureidkey="properties.IDPROV", locations=list(sub.index), z=[1] * len(sub),
+            showscale=False, colorscale=[[0, color], [1, color]], name=nombre, showlegend=True,
+            marker=dict(line=dict(color="#ffffff", width=0.6)),
+            customdata=[[f"{sin['nombres_prov'].get(i, '')}, {nombre_visible(r['dep'])}", int(r["n"]),
+                         nivel_nombre(int(r["nivel"])), r["peligro"], int(r["n_peligro"]), r["distritos"]]
+                        for i, r in sub.iterrows()],
+            hovertemplate=("<b>%{customdata[0]}</b><br>%{customdata[1]} emergencias · nivel más alto: "
+                           "%{customdata[2]}<br>Peligro más frecuente: %{customdata[3]} (%{customdata[4]})"
+                           "<br>Distritos: %{customdata[5]}<extra></extra>")))
+    deps = [f["properties"]["NOMBDEP"] for f in geo_dptos["features"]
+            if dpto == NACIONAL or f["properties"]["NOMBDEP"] == dpto]
+    fig.add_trace(go.Choropleth(   # bordes de los departamentos
+        geojson=geo_dptos, featureidkey=CLAVE_GEOJSON, locations=deps, z=[1] * len(deps), showscale=False,
+        colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], showlegend=False, hoverinfo="skip",
+        marker=dict(line=dict(color="#4f6377", width=1.1))))
+    fig.update_geos(fitbounds="locations", visible=False, bgcolor="rgba(0,0,0,0)", projection_type="mercator")
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), dragmode=False,
+                      legend=dict(orientation="v", x=0.01, y=0.02, yanchor="bottom", traceorder="normal",
+                                  font=dict(size=12, color=C["tinta"]), bgcolor="rgba(237,243,249,0.95)",
+                                  bordercolor=C["borde"], borderwidth=1))
+    return aligerar_mapa(fig)
+
+
+def barras_por_nivel(fig, tabla, eje, orientacion, texto_total, unidad="emergencias"):
+    """Barras apiladas por nivel de emergencia (tabla: filas = categorías, columnas = niveles)."""
+    for k in sorted(tabla.columns):
+        if tabla[k].sum() == 0:
+            continue
+        color = COLORES_NIVEL.get(k, "#BDBDBD")
+        valores = tabla[k]
+        datos = dict(x=valores, y=eje) if orientacion == "h" else dict(x=eje, y=valores)
+        fig.add_bar(**datos, orientation=orientacion, name=nivel_nombre(k),
+                    marker=dict(color=color, line=dict(color="#ffffff", width=0.8)),
+                    hovertemplate=("%{y}" if orientacion == "h" else "%{x}") + f" · {nivel_nombre(k)}: "
+                                  + ("%{x}" if orientacion == "h" else "%{y}") + f" {unidad}<extra></extra>")
+    totales = tabla.sum(axis=1)
+    if texto_total:
+        if orientacion == "h":
+            fig.add_scatter(y=eje, x=totales, mode="text", showlegend=False, hoverinfo="skip", cliponaxis=False,
+                            text=[f"  <b>{numero(v)}</b>" for v in totales], textposition="middle right",
+                            textfont=dict(size=12, color=COLOR_AZUL_PPT))
+        else:
+            fig.add_scatter(x=eje, y=totales, mode="text", showlegend=False, hoverinfo="skip", cliponaxis=False,
+                            text=[f"<b>{numero(v)}</b>" if v else "" for v in totales], textposition="top center",
+                            textfont=dict(size=11.5, color=COLOR_AZUL_PPT))
+    return totales
+
+
+def grafico_dias_sinpad(sin, periodo, valor, niveles, peligros, dpto):
+    """Gráfico 2: emergencias por día, apiladas por nivel. Mes y semana: sus días; día: los 14 días hasta ese día
+    (con franja azul en el día elegido)."""
+    inicio, fin = periodo_rango(periodo, valor)
+    if periodo == "dia":
+        elegido = inicio
+        inicio = inicio - pd.Timedelta(days=13)
+    else:
+        elegido = None
+    fin = min(fin, sin["hasta"].normalize() + pd.Timedelta(days=1))
+    dias = pd.date_range(inicio, fin - pd.Timedelta(days=1))
+    d = filtrar_sinpad(sin["datos"], niveles, peligros, dpto)
+    d = d[(d["dia"] >= inicio) & (d["dia"] < fin)]
+    if len(dias) == 0:
+        return figura_vacia("Sin emergencias para esta selección.")
+    tabla = d.pivot_table(index="dia", columns="nivel", values="codigo", aggfunc="count", fill_value=0)
+    tabla = tabla.reindex(index=dias, fill_value=0).reindex(columns=sorted(set(COLORES_NIVEL) | set(tabla.columns)),
+                                                             fill_value=0)
+    pocos = len(dias) <= 16
+    etiquetas = [f"{DIAS_SEMANA[x.weekday()][:3]} {x.day}" if pocos else f"{x.day:02d}/{x.month:02d}" for x in dias]
+    fig = go.Figure()
+    totales = barras_por_nivel(fig, tabla, etiquetas, "v", texto_total=True)
+    if elegido is not None and elegido in dias:
+        i = list(dias).index(elegido)
+        fig.add_shape(type="rect", xref="x", yref="paper", x0=i - 0.5, x1=i + 0.5, y0=0, y1=1, layer="below",
+                      fillcolor=C["azul_suave"], line=dict(width=0))
+    alto = max(float(totales.max()), 1.0)
+    fig.update_layout(barmode="stack", bargap=0.28 if pocos else 0.18, margin=dict(l=4, r=4, t=36, b=4),
+                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", font=dict(size=11.5)),
+                      xaxis=dict(type="category", tickfont=dict(size=11.5 if pocos else 10.5, color=C["tinta"]),
+                                 tickangle=0 if pocos else -45),
+                      yaxis=dict(title="N.º de emergencias", range=[0, alto * 1.15]))
+    return fig
+
+
+def grafico_ranking_sinpad(d, columna, tope, sin_datos="Sin emergencias para esta selección."):
+    """Gráficos 3 y 4: barras horizontales apiladas por nivel (peligros, departamentos o provincias)."""
+    if d.empty:
+        return figura_vacia(sin_datos)
+    tabla = d.pivot_table(index=columna, columns="nivel", values="codigo", aggfunc="count", fill_value=0)
+    tabla = tabla.loc[tabla.sum(axis=1).sort_values(ascending=False).index]
+    if len(tabla) > tope:   # el resto, en una sola barra
+        resto = tabla.iloc[tope:]
+        tabla = tabla.iloc[:tope]
+        tabla.loc[f"Otros ({len(resto)})"] = resto.sum()
+    fig = go.Figure()
+    totales = barras_por_nivel(fig, tabla, list(tabla.index), "h", texto_total=True)
+    filas = max(len(tabla), 10)   # con pocas barras, no se ensanchan: quedan arriba con el mismo grosor
+    fig.update_layout(barmode="stack", bargap=0.3, margin=dict(l=4, r=12, t=34, b=4), hovermode="closest",
+                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", font=dict(size=11.5)),
+                      yaxis=dict(type="category", range=[filas - 0.5, -0.5], tickfont=dict(size=12, color=C["tinta"]),
+                                 showgrid=False, ticks=""),
+                      xaxis=dict(visible=False, range=[0, float(totales.max()) * 1.16 + 1]))
     return fig
 
 # =============================================================================
@@ -3837,8 +4379,13 @@ def tarjeta_seccion(numero_tarjeta, seccion, dato):
     ])
 
 
-def crear_portada(clima=None, base_id=None, inform=None, latam=None, costos=None, pronostico=None, dengue=None):
+def crear_portada(clima=None, base_id=None, inform=None, latam=None, costos=None, pronostico=None, dengue=None,
+                  sinpad=None):
     datos = {}
+    if sinpad is not None:
+        d, hasta = sinpad["datos"], sinpad["hasta"]
+        n_mes = int((d["fecha"] >= hasta.normalize().replace(day=1)).sum())
+        datos[RUTA_SINPAD] = [f"Datos al {hasta:%d/%m/%Y}", f"{numero(n_mes)} emergencias en {MESES_LARGOS[hasta.month - 1]}"]
     if dengue is not None:
         casos = resumen_dengue(dengue, dengue["nacional"])["casos"]
         datos[RUTA_DENGUE] = [f"Datos al {fecha_datos(dengue):%d/%m/%Y}", f"{numero(casos)} casos en el Perú",
@@ -4518,20 +5065,23 @@ def barra_lateral_dengue(den):
         html.Div(className="seleccion", children=[html.Div(fecha_corta(hasta, False), className="seleccion-pais"),
                                                   html.Div(id="dengue-lateral-lugar", className="seleccion-dpto")]),
         html.Div(className="controles", children=[
-            html.Label([icono("indicador"), "1. Ver"], className="control-etiqueta"),
-            pildoras("dengue-indicador", INDICADORES_DENGUE, "casos"),
-            html.Label([icono("mapa"), "2. Mapa por"], className="control-etiqueta"),
-            pildoras("dengue-nivel", NIVELES_MAPA_DENGUE, "departamentos"),
-            html.Label([icono("casa"), "3. Ubicación"], className="control-etiqueta"),
-            dcc.Dropdown(id="dengue-dpto", value=den["nacional"], clearable=False,
-                         options=[{"label": etiqueta_ambito(a, den["nacional"]), "value": a} for a in den["ambitos"]]),
-            dcc.Dropdown(id="dengue-prov", value=None, placeholder="Todas las provincias", disabled=True,
-                         className="control-siguiente"),
-            dcc.Dropdown(id="dengue-dist", value=None, placeholder="Todos los distritos", disabled=True,
-                         className="control-siguiente"),
+            html.Div(className="paso-bloque paso-1", children=[
+                html.Label([html.Span("1", className="paso-num"), "Ver"], className="control-etiqueta"),
+                pildoras("dengue-indicador", INDICADORES_DENGUE, "casos")]),
+            html.Div(className="paso-bloque paso-2", children=[
+                html.Label([html.Span("2", className="paso-num"), "Mapa por"], className="control-etiqueta"),
+                pildoras("dengue-nivel", NIVELES_MAPA_DENGUE, "division")]),
+            html.Div(className="paso-bloque paso-3", children=[
+                html.Label([html.Span("3", className="paso-num"), "Ubicación"], className="control-etiqueta"),
+                dcc.Dropdown(id="dengue-dpto", value=den["nacional"], clearable=False,
+                             options=[{"label": etiqueta_ambito(a, den["nacional"]), "value": a} for a in den["ambitos"]]),
+                dcc.Dropdown(id="dengue-prov", value=None, placeholder="Todas las provincias", disabled=True,
+                             className="control-siguiente"),
+                dcc.Dropdown(id="dengue-dist", value=None, placeholder="Todos los distritos", disabled=True,
+                             className="control-siguiente")]),
             html.Button("Volver a todo el Perú", id="dengue-btn-reiniciar", n_clicks=0, className="boton-secundario")]),
-        html.P("Al elegir una provincia o un distrito, el mapa pasa a distritos. Haz clic en el mapa para acercarte.",
-               className="lateral-ayuda"),
+        html.P("Elige un departamento para ver sus provincias, una provincia para ver sus distritos o un distrito para "
+               "verlo solo. También puedes hacer clic en el mapa.", className="lateral-ayuda"),
         cuadro_fuente(FUENTE_DENGUE, f"Al {hasta:%d/%m/%Y}", "dengue", actualizado=den["actualizacion"]),
     ])
 
@@ -4572,7 +5122,133 @@ def crear_layout_dengue(den):
     return html.Div(className="app", children=[barra_lateral_dengue(den), contenido])
 
 
-# ---- 5.11 Estilos CSS -----------------------------------------------------------------------
+# ---- 5.11 Página: Emergencias (SINPAD) --------------------------------------------------------------------
+TARJETAS_SINPAD = {   # clave: (título, ícono, color)
+    "total": ("Emergencias registradas", "alerta", "#C11B1F"),
+    "nivel": ("Emergencias de nivel 4 y 5", "medidor", COLORES_NIVEL[4]),
+    "peligro": ("Peligro más frecuente", "nube", "#2F6FB5"),
+    "lugar": ("Departamento con más emergencias", "mapa", "#0b3a66"),
+}
+
+
+def barra_lateral_sinpad(sin):
+    d = sin["datos"]
+    peligros = d["peligro"].value_counts().index
+    opciones = opciones_periodo(sin, PERIODO_INICIAL_SINPAD)
+    return html.Aside(className="lateral", children=[
+        boton_portada(),
+        html.Div(className="marca", children=[html.Span("EM", className="marca-sigla"),
+                                              html.Span("Emergencias · SINPAD", className="marca-nombre")]),
+        html.Div(className="seleccion", children=[html.Div(id="sin-lateral-periodo", className="seleccion-pais"),
+                                                  html.Div(id="sin-lateral-lugar", className="seleccion-dpto")]),
+        html.Div(className="controles", children=[
+            html.Div(className="paso-bloque paso-1", children=[
+                html.Label([html.Span("1", className="paso-num"), "Periodo"], className="control-etiqueta"),
+                dcc.RadioItems(id="sin-periodo", value=PERIODO_INICIAL_SINPAD, inline=True,
+                               className="pildoras pildoras-chicas",
+                               options=[{"label": html.Span(n, className="pildora"), "value": k}
+                                        for k, n in PERIODOS_SINPAD.items()]),
+                dcc.Dropdown(id="sin-fecha", options=opciones, value=opciones[0]["value"], clearable=False)]),
+            html.Div(className="paso-bloque paso-2", children=[
+                html.Label([html.Span("2", className="paso-num"), "Nivel de emergencia"], className="control-etiqueta"),
+                dcc.Checklist(id="sin-nivel", value=sorted(COLORES_NIVEL), inline=True,
+                              className="pildoras pildoras-chicas",
+                              options=[{"label": html.Span([html.Span(className="punto-nivel", style={"background": c}),
+                                                            f"Nivel {k}"], className="pildora"), "value": k}
+                                       for k, c in COLORES_NIVEL.items()])]),
+            html.Div(className="paso-bloque paso-3", children=[
+                html.Label([html.Span("3", className="paso-num"), "Peligro principal"], className="control-etiqueta"),
+                dcc.Dropdown(id="sin-peligro", multi=True, value=[], placeholder="Todos los peligros",
+                             options=[{"label": p.capitalize(), "value": p} for p in peligros])]),
+            html.Div(className="paso-bloque paso-4", children=[
+                html.Label([html.Span("4", className="paso-num"), "Departamento"], className="control-etiqueta"),
+                dcc.Dropdown(id="sin-dpto", value=NACIONAL, clearable=False,
+                             options=[{"label": "Todo el Perú", "value": NACIONAL}]
+                                     + [{"label": nombre_visible(x), "value": x} for x in sorted(d["dpto"].unique())])]),
+            html.Button("Quitar filtros", id="sin-btn-reiniciar", n_clicks=0, className="boton-secundario")]),
+        html.P("Haz clic en el mapa para acercarte a un departamento; otro clic en él vuelve a todo el Perú.",
+               className="lateral-ayuda"),
+        cuadro_fuente(FUENTE_SINPAD, sin["hasta"].strftime("%d/%m/%Y %H:%M"), "sinpad",
+                      actualizado=sin["actualizado"]),
+    ])
+
+
+def cabecera_sinpad(sin):
+    """Banda azul: lugar y periodo, y un resumen en una frase."""
+    return html.Header(className="pron-hero", children=[
+        html.Div(className="pron-hero-texto", children=[
+            html.P([icono("alerta"), "Emergencias registradas · SINPAD (INDECI)"], className="pron-hero-antetitulo"),
+            html.H1(id="sin-titulo"),
+            html.P(id="sin-sub", className="pron-hero-sub")])])
+
+
+def tarjeta_sinpad(clave):
+    titulo, nombre_icono, color = TARJETAS_SINPAD[clave]
+    return html.Div(className="kpi kpi-sinpad", style={"borderTop": f"4px solid {color}"}, children=[
+        html.Div(className="kpi-cabeza", children=[
+            html.Span(icono(nombre_icono), className="kpi-icono",
+                      style={"background": hex_a_rgba(color, 0.14), "color": color}),
+            html.Span(titulo, id=f"sin-kpi-{clave}-titulo", className="kpi-titulo")]),
+        html.Div(id=f"sin-kpi-{clave}-valor", className="kpi-valor"),
+        html.Div(id=f"sin-kpi-{clave}-nota", className="kpi-delta")])
+
+
+def botones_sinpad():
+    return html.Div(className="pildoras-fila", children=[
+        html.Span("Ver en el mapa:", className="pildoras-etiqueta"),
+        dcc.RadioItems(id="sin-modo", value="conteo", className="pildoras", inline=True,
+                       options=[{"label": html.Span([icono(ic), nombre], className="pildora"), "value": k}
+                                for k, (nombre, ic) in MODOS_SINPAD.items()])])
+
+
+def crear_layout_sinpad(sin):
+    """banda azul · 4 tarjetas · [G1 mapa | detalle] · [G2 por día] · [G3 peligros | G4 lugares]"""
+    nota_mapa = "cada provincia según las emergencias registradas en el periodo; en blanco, las provincias sin emergencias."
+    if sin["sin_mapa"]:
+        nota_mapa += f" {sin['sin_mapa']} emergencias no se pudieron ubicar en el mapa (sí están en el detalle)."
+    detalle = html.Section(className="panel area-sin-detalle", children=[
+        html.Header(className="panel-cabecera", children=[
+            html.H3([html.Span("Detalle: ", className="panel-numero"), html.Span(id="sin-tabla-titulo")],
+                    className="panel-titulo"),
+            html.P("(De la más reciente a la más antigua)", className="panel-unidad")]),
+        html.Div(className="tabla-herramientas", children=[html.Span(id="sin-tabla-conteo", className="tabla-conteo")]),
+        html.Div(id="sin-tabla", className="tabla-scroll"),
+        html.P(FUENTE_SINPAD, className="panel-pie")])
+    fila_1 = html.Div(className="fila fila-2", children=[
+        panel("sin-graf-1", "", "sin-1", alto=620, numero_grafico=1, nota=nota_mapa, fuente=FUENTE_SINPAD,
+              leyenda=botones_sinpad()), detalle])
+    fila_2 = html.Div(className="fila", children=[
+        panel("sin-graf-2", "", "sin-2", alto=400, numero_grafico=2, fuente=FUENTE_SINPAD,
+              nota="con «Día», se muestran los 14 días hasta el día elegido (franja azul).")])
+    fila_3 = html.Div(className="fila fila-2", children=[
+        panel("sin-graf-3", "", "sin-3", alto=560, numero_grafico=3, fuente=FUENTE_SINPAD),
+        panel("sin-graf-4", "", "sin-4", alto=560, numero_grafico=4, fuente=FUENTE_SINPAD)])
+    contenido = html.Main(className="contenido", children=[
+        cabecera_sinpad(sin),
+        html.Section(className="kpis-4", children=[tarjeta_sinpad(k) for k in TARJETAS_SINPAD]),
+        fila_1, fila_2, fila_3])
+    return html.Div(className="app", children=[barra_lateral_sinpad(sin), contenido])
+
+
+def tabla_sinpad(d):
+    """Al lado del mapa: cada emergencia, de la más reciente a la más antigua."""
+    if d.empty:
+        return html.P("Ninguna emergencia para mostrar.", className="tabla-vacia")
+    filas = []
+    for _, r in d.head(400).iterrows():
+        color = COLORES_NIVEL.get(int(r["nivel"]), "#BDBDBD")
+        filas.append(html.Tr([
+            html.Td(r["fecha"].strftime("%d/%m %H:%M"), className="num sin-fecha"),
+            html.Td(nombre_visible(r["dpto"])),
+            html.Td(r["provincia_txt"] or "—"),
+            html.Td(html.Strong(r["distrito_txt"] or "—")),
+            html.Td(r["peligro_txt"]),
+            html.Td(chip(nivel_nombre(int(r["nivel"])), color))]))
+    cabecera = html.Thead(html.Tr([html.Th("Fecha"), html.Th("Departamento"), html.Th("Provincia"),
+                                   html.Th("Distrito"), html.Th("Peligro"), html.Th("Nivel")]))
+    return html.Table(className="tabla-pronostico tabla-sinpad", children=[cabecera, html.Tbody(filas)])
+
+# ---- 5.12 Estilos CSS -----------------------------------------------------------------------
 CSS = """
 :root{--pacifico:#0b3a66;--pacifico-medio:#1f6fb2;--niebla:#edf3f9;--azul-suave:#e3eefa;
 --superficie:#fff;--borde:#dde6f0;--tinta:#0f2f50;--tinta-2:#3f6488;--tinta-3:#6f8cab;
@@ -5015,8 +5691,25 @@ CSS += """
 .tabla-nota{font-size:11.5px;color:var(--tinta-3);margin:6px 2px 0}
 .controles .pildoras-chicas{gap:6px;margin:2px 0 6px}
 .control-siguiente{margin-top:6px}
+.paso-bloque{border-left:4px solid var(--c);background:var(--fondo);border-radius:10px;padding:8px 10px 10px;margin-top:8px}
+.paso-bloque:first-child{margin-top:0}
+.paso-1{--c:#B42318;--fondo:#FDF1F0}
+.paso-2{--c:#0F766E;--fondo:#ECF7F5}
+.paso-3{--c:#B45309;--fondo:#FEF5EA}
+.paso-4{--c:#1F5FBF;--fondo:#EEF3FC}
+.paso-bloque .control-etiqueta{color:var(--c);margin:0 0 6px;font-weight:750}
+.paso-num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;
+  background:var(--c);color:#fff;font-size:12px;font-weight:800}
+.paso-bloque .pildoras label:has(input:checked) .pildora{background:var(--c);border-color:var(--c);color:#fff}
+.paso-bloque .pildoras label:hover .pildora{border-color:var(--c)}
+.paso-bloque .pildora{background:#fff}
 
 .pildoras-chicas .pildora{padding:7px 12px;font-size:13px;gap:6px}
+.paso-bloque .pildoras-chicas{gap:5px}
+.paso-bloque .pildoras-chicas .pildora{padding:6px 9px;font-size:12.5px}
+.punto-nivel{display:inline-block;width:10px;height:10px;border-radius:50%;box-shadow:inset 0 0 0 1.5px #fff,0 0 0 1px rgba(0,0,0,.2)}
+.tabla-sinpad td.sin-fecha{color:var(--tinta-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tabla-sinpad .tabla-chip{white-space:nowrap}
 """
 
 PAGINA = ("<!DOCTYPE html><html lang='es'><head>{%metas%}<title>{%title%}</title>{%favicon%}{%css%}"
@@ -5029,6 +5722,7 @@ PAGINA = ("<!DOCTYPE html><html lang='es'><head>{%metas%}<title>{%title%}</title
 # =============================================================================
 # ---- 6.1 Navegación entre páginas ---------------------------------------------------
 def registrar_navegacion(app, clima, base_id, inform, latam, costos, pronostico=None, dengue=None):
+    # El SINPAD no se pasa: se toma cada vez de sinpad_vigente() (se actualiza solo desde GitHub)
     """Muestra la portada o el tablero según la dirección de la página."""
     secciones = {s["ruta"]: s for s in SECCIONES}
 
@@ -5036,6 +5730,7 @@ def registrar_navegacion(app, clima, base_id, inform, latam, costos, pronostico=
     def mostrar_pagina(ruta):
         ruta = (ruta or "/").rstrip("/") or "/"
         pronostico = pronostico_vigente()   # el más reciente (se actualiza solo desde la web del SENAMHI)
+        sinpad = sinpad_vigente()           # el más reciente (se actualiza solo desde GitHub)
         if ruta == RUTA_CLIMA and clima is not None:
             return crear_layout_clima(clima)
         if ruta in (RUTA_ID, "/ird") and base_id is not None:
@@ -5050,12 +5745,14 @@ def registrar_navegacion(app, clima, base_id, inform, latam, costos, pronostico=
             return crear_layout_pronostico(pronostico)
         if ruta == RUTA_DENGUE and dengue is not None:
             return crear_layout_dengue(dengue)
+        if ruta == RUTA_SINPAD and sinpad is not None:
+            return crear_layout_sinpad(sinpad)
         if ruta in secciones:
             seccion = dict(secciones[ruta])
             if ruta == RUTA_COSTOS and COSTOS_ERROR:   # muestra por qué no se pudo cargar
                 seccion["descripcion"] = f"{seccion['descripcion']} — {COSTOS_ERROR}"
             return pagina_en_preparacion(seccion)
-        return crear_portada(clima, base_id, inform, latam, costos, pronostico, dengue)
+        return crear_portada(clima, base_id, inform, latam, costos, pronostico, dengue, sinpad)
 
     # Al cambiar de página, empezar desde arriba
     app.clientside_callback("function(ruta){window.scrollTo(0, 0); return ruta;}",
@@ -5851,7 +6548,7 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
     # ---- Ubicación: departamento -> provincia -> distrito (y clics en el mapa) --------------------
     @app.callback(Output("dengue-dpto", "value"), Output("dengue-prov", "value"), Output("dengue-prov", "options"),
                   Output("dengue-prov", "disabled"), Output("dengue-dist", "value"), Output("dengue-dist", "options"),
-                  Output("dengue-dist", "disabled"), Output("dengue-nivel", "value"),
+                  Output("dengue-dist", "disabled"), Output("dengue-nivel", "value"), Output("dengue-nivel", "options"),
                   Input("dengue-dpto", "value"), Input("dengue-prov", "value"), Input("dengue-dist", "value"),
                   Input("dengue-graf-2", "clickData"), Input("dengue-btn-reiniciar", "n_clicks"),
                   State("dengue-nivel", "value"), prevent_initial_call=True)   # al abrir, todo ya está en «todo el Perú»
@@ -5860,26 +6557,32 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
         return ubicar_logica(ctx.triggered_id, dep, prov, dist, clic, nivel)
 
     def ubicar_logica(origen, dep, prov, dist, clic, nivel):
+        """Perú -> departamento (sus provincias) -> provincia (sus distritos) -> distrito (solo él)."""
         dep = dep if dep in ambitos else nacional
         if origen == "dengue-btn-reiniciar":
-            dep, prov, dist, nivel = nacional, None, None, "departamentos"
+            dep, prov, dist, nivel = nacional, None, None, "division"
         elif origen == "dengue-graf-2":
             lugar = str((((clic or {}).get("points") or [{}])[0]).get("location", ""))
-            if lugar in distritos or lugar in geo_props:
+            if lugar in distritos or lugar in geo_props:                         # clic en un distrito
                 dist, prov, nivel = lugar, lugar[:4], "distritos"
                 d = distritos[lugar][2] if lugar in distritos else geo_props[lugar]["NOMBDEP"]
                 dep = d if d in ambitos else dep
-            elif lugar in ambitos:
-                dep, prov, dist, nivel = lugar, None, None, "distritos"
+            elif lugar in provincias:                                           # clic en una provincia
+                prov, dist, nivel = lugar, None, "distritos"
+                dep = provincias[lugar][1] if provincias[lugar][1] in ambitos else dep
+            elif lugar in ambitos:                                              # clic en un departamento
+                dep, prov, dist, nivel = lugar, None, None, "division"
             else:
-                return [no_update] * 8
+                return [no_update] * 9
         elif origen == "dengue-dpto":
             prov = dist = None
+            nivel = "division"
         elif origen == "dengue-prov":
             dist = None
-            nivel = "distritos" if prov else nivel
-        elif origen == "dengue-dist" and dist:
-            prov, nivel = dist[:4], "distritos"
+            nivel = "distritos" if prov else "division"
+        elif origen == "dengue-dist":
+            if dist:
+                prov, nivel = dist[:4], "distritos"
         d = dep_de(dep)
         nac = d == NACIONAL
         opciones_prov = [] if nac else sorted(
@@ -5890,7 +6593,14 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             lista = [] if nac else [(u, v) for u, v in distritos.items() if v[2] == d]
         opciones_dist = sorted(({"label": v[0] if prov else f"{v[0]} ({v[1]})", "value": u} for u, v in lista),
                                key=lambda o: o["label"])
-        return dep, prov, opciones_prov, nac, dist, opciones_dist, nac, nivel
+        # «Mapa por»: Perú -> Departamentos | Distritos; un departamento -> Provincias | Distritos; más abajo, Distritos
+        pildora = lambda k, nombre, ic: {"label": html.Span([icono(ic), nombre], className="pildora"), "value": k}
+        if prov or dist:
+            opciones_nivel, nivel = [pildora("distritos", "Distritos", "cuadricula")], "distritos"
+        else:
+            opciones_nivel = [pildora("division", "Departamentos" if nac else "Provincias", "mapa"),
+                              pildora("distritos", "Distritos", "cuadricula")]
+        return dep, prov, opciones_prov, nac, dist, opciones_dist, nac, nivel, opciones_nivel
 
     # ---- Barra lateral, banda y tarjetas -------------------------------------------------------------------
     tarjetas = list(TARJETAS_DENGUE)
@@ -6007,10 +6717,17 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
     # ---- Gráficos 2 (mapa) y 3 (ranking): por departamentos o por distritos ------------------------------------
     @lru_cache(maxsize=96)
     def mapa_y_ranking(indicador, nivel, dep, prov, dist):
+        """Perú: departamentos (o todos los distritos) · departamento: sus provincias (o sus distritos) ·
+        provincia: sus distritos · distrito: solo él (y el ranking de los distritos de su provincia)."""
         d = dep_de(dep)
-        col, unidad = ("defunciones", "defunciones") if indicador == "defunciones" else ("casos", "casos")
-        if nivel == "departamentos":
-            if indicador == "defunciones":
+        defunciones = indicador == "defunciones"
+        col = unidad = "defunciones" if defunciones else "casos"
+        de_que = "Defunciones por dengue" if defunciones else "Casos de dengue"
+        nota_inc = ("incidencia = casos por cada 100 000 habitantes, según el CDC-MINSA.")
+        if dist:
+            prov = dist[:4]
+        if d == NACIONAL and not prov and nivel != "distritos":           # ---- Perú por departamentos
+            if defunciones:
                 mapa = grafico_mapa_departamentos_dengue(den, "mortalidad", 1, "Sin defunciones",
                                                          f"defunciones por {POB_DENGUE}", geo_dptos, d)
                 t2, u2 = f"Mortalidad por dengue por departamento, {anio}", f"(Defunciones por {POB_DENGUE})"
@@ -6019,23 +6736,33 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             else:
                 mapa = grafico_mapa_departamentos_dengue(den, "incidencia", 0, "Sin casos", f"casos por {POB_DENGUE}",
                                                          geo_dptos, d)
-                t2, u2 = f"Incidencia de dengue por departamento, {anio}", f"(Casos por {POB_DENGUE})"
-                n2 = "incidencia = casos por cada 100 000 habitantes, según el CDC-MINSA."
+                t2, u2, n2 = f"Incidencia de dengue por departamento, {anio}", f"(Casos por {POB_DENGUE})", nota_inc
             barras = grafico_barras_dengue(deps, col, unidad, d)
-            t3 = f"{'Defunciones por' if col == 'defunciones' else 'Casos de'} dengue por departamento, {anio}"
-            u3 = f"(Número de {unidad})"
-        else:
-            area = "Perú" if (d == NACIONAL and not prov) else (f"provincia de {provincias[prov][0]}" if prov in provincias
-                                                                 else nombre_visible(d))
-            mapa = grafico_mapa_distritos_dengue(den, indicador, d, prov, dist, geo_dptos)
-            if indicador == "defunciones":
-                t2, u2 = f"Defunciones por dengue por distrito, {anio}: {area}", "(Número de defunciones)"
-                n2 = "número de defunciones por dengue en cada distrito."
+            t3, u3 = f"{de_que} por departamento, {anio}", f"(Número de {unidad})"
+        elif d != NACIONAL and not prov and nivel != "distritos":         # ---- un departamento por provincias
+            nombre = nombre_visible(d)
+            mapa = grafico_mapa_provincias_dengue(den, indicador, d, geo_dptos)
+            t2, u2 = f"{de_que} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
+            n2 = (f"número de {unidad} por provincia (suma de sus distritos). El CDC no publica la población por "
+                  "provincia; por eso aquí no se muestra la incidencia.")
+            tabla, _ = provincias_dengue(den, d)
+            barras = grafico_barras_dengue(tabla, col, unidad, None)
+            t3, u3 = f"{de_que} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
+        else:                                                              # ---- distritos
+            if dist in distritos:
+                area = f"distrito de {distritos[dist][0]}"
+            elif prov in provincias:
+                area = f"provincia de {provincias[prov][0]}"
             else:
-                tope = deps["incidencia"].max()
+                area = "Perú" if d == NACIONAL else nombre_visible(d)
+            mapa = grafico_mapa_distritos_dengue(den, indicador, d, prov, dist, geo_dptos)
+            if defunciones:
+                t2, u2, n2 = (f"Defunciones por dengue por distrito, {anio}: {area}", "(Número de defunciones)",
+                              "número de defunciones por dengue en cada distrito.")
+            else:
                 t2, u2 = f"Incidencia de dengue por distrito, {anio}: {area}", f"(Casos por {POB_DENGUE})"
-                n2 = (f"incidencia = casos por cada 100 000 habitantes, según el CDC-MINSA. La escala es la misma del mapa "
-                      f"por departamentos (hasta {numero(tope)}); los distritos que la superan se ven con el color más oscuro.")
+                n2 = (f"{nota_inc} La escala es la misma del mapa por departamentos (hasta "
+                      f"{numero(deps['incidencia'].max())}); los distritos que la superan se ven con el color más oscuro.")
             z = zona(dep, prov)
             etiquetas = []
             for _, r in z.iterrows():
@@ -6044,9 +6771,10 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             tabla = pd.DataFrame({"nombre": etiquetas, col: z[col].values}, index=z["ubigeo"].values)
             repetidos = tabla["nombre"].duplicated(keep=False)
             tabla.loc[repetidos, "nombre"] = tabla.loc[repetidos, "nombre"] + " · " + tabla.index[repetidos]
-            barras = grafico_barras_dengue(tabla, col, unidad, dist, tope=20)
-            t3 = f"Distritos con más {unidad} de dengue, {anio}: {area}"
-            u3 = f"(Número de {unidad}; los 20 primeros)"
+            barras = grafico_barras_dengue(tabla, col, unidad, dist, tope=25 if prov else 20)
+            donde = f"provincia de {provincias[prov][0]}" if prov in provincias else area
+            t3 = f"Distritos con más {unidad} de dengue, {anio}: {donde}"
+            u3 = f"(Número de {unidad}" + ("" if prov else "; los 20 primeros") + ")"
         nota = [html.Strong("Nota: "), n2, html.Br()]
         # se guarda ya convertido a JSON: la segunda vez que se pide, sale al instante
         return json.loads(mapa.to_json()), t2, u2, nota, json.loads(barras.to_json()), t3, u3
@@ -6064,6 +6792,161 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
     PRUEBAS_DENGUE.update(ubicar=ubicar_logica, resumen=actualizar_resumen_dengue,
                           evolucion=actualizar_evolucion_dengue, mapa=actualizar_mapa_dengue, nacional=nacional)
 
+# ---- 6.9 Emergencias (SINPAD) ------------------------------------------------------------------
+def porcentaje(parte, total):
+    return f"{numero(parte / total * 100, 0)} %" if total else "0 %"
+
+
+def periodo_lateral(periodo, valor):
+    """Texto grande de la barra lateral: 'Nov 2026', '23–29 nov' o 'Vie 27 nov'."""
+    inicio, fin = periodo_rango(periodo, valor)
+    if periodo == "mes":
+        return f"{MESES[inicio.month - 1][:3]} {inicio.year}"
+    if periodo == "semana":
+        ultimo = fin - pd.Timedelta(days=1)
+        return f"{inicio.day}–{ultimo.day} {MESES[ultimo.month - 1][:3].lower()}"
+    return dia_corto(inicio)
+
+
+def lugares_sinpad(d):
+    """Nombre del departamento para los gráficos (Lima Metropolitana y Lima Provincia por separado)."""
+    return np.where(d["dpto"] == "LIMA", d["dep_sinpad"].str.title(), d["dpto"].map(nombre_visible))
+
+
+def registrar_callbacks_sinpad(app, geo_dptos):
+    """Los datos se toman cada vez de sinpad_vigente(): así se usa el historial más reciente de GitHub."""
+    filtros = [Input("sin-periodo", "value"), Input("sin-fecha", "value"), Input("sin-nivel", "value"),
+               Input("sin-peligro", "value"), Input("sin-dpto", "value")]
+
+    def vigente(dpto):
+        sin = sinpad_vigente()
+        if sin is None:
+            return None, dpto
+        return sin, (dpto if dpto == NACIONAL or dpto in set(sin["datos"]["dpto"]) else NACIONAL)
+
+    # Periodo -> fechas que se pueden elegir (la más reciente)
+    @app.callback(Output("sin-fecha", "options"), Output("sin-fecha", "value"), Input("sin-periodo", "value"),
+                  prevent_initial_call=True)
+    def cambiar_periodo(periodo):
+        sin = sinpad_vigente()
+        if sin is None:
+            return no_update, no_update
+        opciones = opciones_periodo(sin, periodo)
+        return opciones, opciones[0]["value"]
+
+    # Clic en el mapa -> departamento de esa provincia; botón -> sin filtros
+    @app.callback(Output("sin-dpto", "value"), Output("sin-nivel", "value"), Output("sin-peligro", "value"),
+                  Input("sin-graf-1", "clickData"), Input("sin-btn-reiniciar", "n_clicks"),
+                  State("sin-dpto", "value"), prevent_initial_call=True)
+    def sincronizar_sinpad(clic, _n, actual):
+        if ctx.triggered_id == "sin-btn-reiniciar":
+            return NACIONAL, sorted(COLORES_NIVEL), []
+        sin = sinpad_vigente()
+        if sin is None:
+            return no_update, no_update, no_update
+        punto = ((clic or {}).get("points") or [{}])[0]
+        prov_a_dpto = {f["properties"]["IDPROV"]: f["properties"]["NOMBDEP"] for f in sin["geo_prov"]["features"]}
+        dpto = prov_a_dpto.get(str(punto.get("location", "")))
+        if dpto not in set(sin["datos"]["dpto"]):
+            return no_update, no_update, no_update
+        return (NACIONAL if dpto == actual else dpto), no_update, no_update
+
+    # Barra lateral, banda azul y las 4 tarjetas
+    tarjetas = list(TARJETAS_SINPAD)
+
+    @app.callback([Output("sin-lateral-periodo", "children"), Output("sin-lateral-lugar", "children"),
+                   Output("sin-titulo", "children"), Output("sin-sub", "children"),
+                   Output("sin-kpi-lugar-titulo", "children"),
+                   Output("sin-kpi-peligro-valor", "className"), Output("sin-kpi-lugar-valor", "className")]
+                  + [Output(f"sin-kpi-{k}-{parte}", "children") for k in tarjetas for parte in ("valor", "nota")],
+                  *filtros)
+    def actualizar_resumen_sinpad(periodo, fecha, niveles, peligros, dpto):
+        sin, dpto = vigente(dpto)
+        if sin is None or not fecha:
+            return [no_update] * (7 + 2 * len(tarjetas))
+        d = sinpad_del(sin, periodo, fecha, niveles, peligros, dpto)
+        nacional = dpto == NACIONAL
+        lugar = "Todo el Perú" if nacional else nombre_visible(dpto)
+        texto_periodo = periodo_texto(periodo, fecha)
+        n = len(d)
+        n45 = int((d["nivel"] >= 4).sum())
+        n_dist = d.groupby(["dpto", "provincia", "distrito"]).ngroups if n else 0
+        grupo = d["dpto"] if nacional else d["provincia_txt"]
+        n_grupos = grupo.nunique()
+        nombre_grupo = "departamento" if nacional else "provincia"
+        conteo_peligro = d["peligro_txt"].value_counts()
+        conteo_lugar = (pd.Series(lugares_sinpad(d)) if nacional else d["provincia_txt"]).value_counts()
+        elegidos = []
+        if niveles and set(niveles) != set(COLORES_NIVEL):
+            elegidos.append(", ".join(nivel_nombre(k) for k in sorted(niveles)))
+        if peligros:
+            elegidos.append(", ".join(p.capitalize() for p in peligros))
+        hasta = sin["hasta"]
+        en_curso = periodo_rango(periodo, fecha)[1] > hasta   # el periodo todavía no termina
+        inicio_frase = (f"Hasta el {fecha_texto(hasta, con_anio=False)} a las {hasta:%H:%M}, se registraron "
+                        if en_curso else "Se registraron ")
+        if n:
+            resumen = [inicio_frase, html.Strong(f"{numero(n)} emergencia{'s' if n != 1 else ''}"),
+                       f" en {numero(n_dist)} distrito{'s' if n_dist != 1 else ''} de {n_grupos} "
+                       f"{nombre_grupo}{'s' if n_grupos != 1 else ''}; ", html.Strong(numero(n45)),
+                       f" {'fueron' if n45 != 1 else 'fue'} de nivel 4 o 5. El peligro más frecuente fue ",
+                       html.Strong(conteo_peligro.index[0].lower()), f" ({numero(conteo_peligro.iloc[0])})."]
+        else:
+            resumen = ["No se registraron emergencias con esta selección."]
+        if elegidos:
+            resumen.append(f" Filtro: {' · '.join(elegidos)}.")
+        texto = "kpi-valor kpi-valor-texto"
+        valores = [
+            [html.Span(numero(n))],
+            f"en {numero(n_dist)} distritos de {n_grupos} {nombre_grupo}s" if n else "—",
+            [html.Span(numero(n45)), html.Span(f" de {numero(n)}", className="kpi-unidad")],
+            (f"{porcentaje(n45, n)} del total · nivel 3: {int((d['nivel'] == 3).sum())}") if n else "—",
+            conteo_peligro.index[0] if n else "—",
+            f"{numero(conteo_peligro.iloc[0])} emergencias ({porcentaje(conteo_peligro.iloc[0], n)})" if n else "—",
+            conteo_lugar.index[0] if n else "—",
+            f"{numero(conteo_lugar.iloc[0])} emergencias ({porcentaje(conteo_lugar.iloc[0], n)})" if n else "—"]
+        return [periodo_lateral(periodo, fecha), lugar, f"{lugar}, {texto_periodo}", resumen,
+                f"{nombre_grupo.capitalize()} con más emergencias", texto, texto] + valores
+
+    # Mapa y gráficos 2, 3 y 4
+    @app.callback([Output(f"sin-graf-{g}{parte}", prop) for g in (1, 2, 3, 4)
+                   for parte, prop in (("", "figure"), ("-titulo", "children"), ("-unidad", "children"))],
+                  *filtros, Input("sin-modo", "value"))
+    def actualizar_graficos_sinpad(periodo, fecha, niveles, peligros, dpto, modo):
+        sin, dpto = vigente(dpto)
+        if sin is None or not fecha:
+            return [no_update] * 12
+        d = sinpad_del(sin, periodo, fecha, niveles, peligros, dpto)
+        nacional = dpto == NACIONAL
+        donde = "el Perú" if nacional else nombre_visible(dpto)
+        texto_periodo = periodo_texto(periodo, fecha)
+        unidad_1 = {"conteo": "(N.º de emergencias registradas en cada provincia)",
+                    "nivel": "(Nivel de emergencia más alto registrado en cada provincia)"}[modo]
+        titulo_2 = (f"Emergencias por día: {donde}, 14 días hasta el {fecha_texto(pd.Timestamp(fecha))}"
+                    if periodo == "dia" else f"Emergencias por día: {donde}, {texto_periodo}")
+        por_nivel = "(N.º de emergencias, según el nivel de emergencia)"
+        g4 = d.assign(lugar=lugares_sinpad(d)) if nacional else d.assign(lugar=d["provincia_txt"].replace("", "—"))
+        return (grafico_mapa_sinpad(sin, d, modo, dpto, geo_dptos),
+                f"Mapa de emergencias por provincia: {donde}, {texto_periodo}", unidad_1,
+                grafico_dias_sinpad(sin, periodo, fecha, niveles, peligros, dpto), titulo_2, por_nivel,
+                grafico_ranking_sinpad(d, "peligro_txt", TOP_PELIGROS),
+                f"Emergencias por peligro principal: {donde}, {texto_periodo}", por_nivel,
+                grafico_ranking_sinpad(g4, "lugar", 26 if nacional else 15),
+                f"Emergencias por {'departamento' if nacional else 'provincia'}: {donde}, {texto_periodo}", por_nivel)
+
+    # Detalle (al lado del mapa)
+    @app.callback(Output("sin-tabla", "children"), Output("sin-tabla-titulo", "children"),
+                  Output("sin-tabla-conteo", "children"), *filtros)
+    def actualizar_tabla_sinpad(periodo, fecha, niveles, peligros, dpto):
+        sin, dpto = vigente(dpto)
+        if sin is None or not fecha:
+            return no_update, no_update, no_update
+        d = sinpad_del(sin, periodo, fecha, niveles, peligros, dpto)
+        lugar = "todo el Perú" if dpto == NACIONAL else nombre_visible(dpto)
+        n = len(d)
+        return (tabla_sinpad(d), f"emergencias en {lugar}, {periodo_texto(periodo, fecha)}",
+                f"{numero(n)} emergencia{'s' if n != 1 else ''}" + (" (se muestran las 400 más recientes)" if n > 400 else ""))
+
 # =============================================================================
 # 7. EJECUTAR
 # =============================================================================
@@ -6075,6 +6958,7 @@ LATAM = cargar_latam()
 COSTOS = cargar_costos()
 PRONOSTICO = iniciar_pronostico()   # web del SENAMHI (o el Excel, si la web no responde)
 DENGUE = cargar_dengue()            # Excel del scraper del CDC-MINSA (CDC_Dengue_*.xlsx)
+SINPAD = iniciar_sinpad()           # sinpad_emergencias.csv (y cada 30 minutos revisa si en GitHub hay uno nuevo)
 
 try:   # comprimir (gzip) lo que se envía al navegador: los mapas pesan ~6 veces menos (requirements: flask-compress)
     import flask_compress  # noqa: F401
@@ -6090,9 +6974,10 @@ server = app.server
 
 
 @server.before_request
-def revisar_pronostico_al_visitar():   # cada visita revisa si toca traer el pronóstico nuevo (en segundo plano)
+def revisar_pronostico_al_visitar():   # cada visita revisa si toca traer datos nuevos (en segundo plano)
     try:
         revisar_pronostico()
+        revisar_sinpad()
     except Exception:
         pass
 
@@ -6107,11 +6992,13 @@ def estado_dengue():
     p = PRUEBAS_DENGUE
     nac = p.get("nacional")
     pruebas = {
-        "ubicacion (elegir Piura)": lambda: p["ubicar"]("dengue-dpto", "PIURA", None, None, None, "departamentos"),
+        "ubicacion (elegir Piura)": lambda: p["ubicar"]("dengue-dpto", "PIURA", None, None, None, "division"),
+        "mapa de provincias (Piura)": lambda: p["mapa"].__wrapped__("casos", "division", "PIURA", None, None),
+        "mapa de un distrito": lambda: p["mapa"].__wrapped__("casos", "distritos", "PIURA", "2001", "200101"),
         "tarjetas (Perú)": lambda: p["resumen"].__wrapped__(nac, None, None),
         "grafico 1 (contagios)": lambda: p["evolucion"].__wrapped__("casos", nac),
         "grafico 1 (defunciones)": lambda: p["evolucion"].__wrapped__("defunciones", nac),
-        "mapa por departamentos": lambda: p["mapa"].__wrapped__("casos", "departamentos", nac, None, None),
+        "mapa por departamentos": lambda: p["mapa"].__wrapped__("casos", "division", nac, None, None),
         "mapa por distritos (Perú)": lambda: p["mapa"].__wrapped__("casos", "distritos", nac, None, None),
     }
     resultado = {"archivo": DENGUE["archivo"], "datos_al": f"{fecha_datos(DENGUE):%d/%m/%Y}",
@@ -6142,6 +7029,23 @@ def estado_pronostico():
         "hora_lima": ahora_lima().strftime("%d/%m/%Y %H:%M")})
 
 
+@server.route("/sinpad-estado")
+def estado_sinpad():
+    """Para revisar la lectura del historial del SINPAD. Con ?actualizar=1 lo trae de GitHub en ese momento."""
+    from flask import jsonify, request
+    if request.args.get("actualizar"):
+        _SINPAD["revisado"] = 0.0
+        _actualizar_sinpad()
+    datos = _SINPAD["datos"]
+    return jsonify({
+        "origen": datos["origen"] if datos else None,
+        "actualizado": datos["actualizado"] if datos else None,
+        "emergencias": int(len(datos["datos"])) if datos else 0,
+        "desde": datos["desde"].strftime("%d/%m/%Y") if datos else None,
+        "hasta": datos["hasta"].strftime("%d/%m/%Y %H:%M") if datos else None,
+        "error": _SINPAD["error"], "hora_lima": ahora_lima().strftime("%d/%m/%Y %H:%M")})
+
+
 @server.route("/imagenes/<path:archivo>")
 def imagen_clima(archivo):  # mapas de los índices climáticos (ICEN.jpg, ITCP.jpg, ...)
     if archivo not in IMAGENES_CLIMA.values():
@@ -6155,7 +7059,7 @@ def imagen_portada():  # la imagen de la portada se sirve desde la carpeta de ap
 
 
 app.layout = crear_marco()
-paginas = [crear_marco(), crear_portada(CLIMA, BASE_ID, INFORM, LATAM, COSTOS, PRONOSTICO, DENGUE)]
+paginas = [crear_marco(), crear_portada(CLIMA, BASE_ID, INFORM, LATAM, COSTOS, PRONOSTICO, DENGUE, SINPAD)]
 if CLIMA is not None:
     paginas.append(crear_layout_clima(CLIMA))
 if BASE_ID is not None:
@@ -6170,6 +7074,8 @@ if PRONOSTICO is not None:
     paginas.append(crear_layout_pronostico(PRONOSTICO))
 if DENGUE is not None:
     paginas.append(crear_layout_dengue(DENGUE))
+if SINPAD is not None:
+    paginas.append(crear_layout_sinpad(SINPAD))
 app.validation_layout = html.Div(paginas)
 
 registrar_navegacion(app, CLIMA, BASE_ID, INFORM, LATAM, COSTOS, PRONOSTICO, DENGUE)
@@ -6186,6 +7092,7 @@ if COSTOS is not None:
 registrar_callbacks_pronostico(app, GEOJSON)
 if DENGUE is not None:
     registrar_callbacks_dengue(app, DENGUE, GEOJSON)
+registrar_callbacks_sinpad(app, GEOJSON)   # siempre: si al arrancar no había datos, igual funciona cuando lleguen
 
 if __name__ == "__main__":
     # En JupyterLab: "external" muestra el enlace http://127.0.0.1:8050 (ábrelo en el navegador).
