@@ -23,6 +23,7 @@
 #    1. CONFIGURACIÓN   -> archivos, colores, textos y definiciones (cambia aquí)
 #         1.1 General   1.2 Portada   1.3 Índices climáticos   1.4 Índice de Desastres (ID)
 #         1.5 INFORM Risk   1.6 América Latina   1.7 Estimación de costos   1.8 Pronóstico climático
+#         1.9 Dengue   1.10 Emergencias (SINPAD)   1.11 Alertas de la portada
 #    2. FORMATO         -> números y textos
 #    3. DATOS           -> lectura de los Excel y cálculos (mismo orden que la sección 1)
 #    4. GRÁFICOS        -> una función por gráfico (mismo orden)
@@ -407,10 +408,10 @@ MODOS_PRONOSTICO = {
 }
 # Las 4 tarjetas de arriba (cuentan distritos): título, ícono, color y el botón que activan al hacer clic
 TARJETAS_PRONOSTICO = {
-    "lluvia": ("Distritos con lluvia", "gota", "#2F6FB5", "lluvia"),
-    "altas": (f"Distritos con temperaturas altas ({TEMPERATURA_ALTA} °C a más)", "termometro", "#E6550D", "temperatura"),
-    "bajas": (f"Distritos con temperaturas bajas ({TEMPERATURA_BAJA} °C o menos)", "copo", "#2171B5", "temperatura"),
-    "seco": ("Distritos sin lluvia", "sol", "#D98C00", "lluvia"),
+    "lluvia": ("Distritos con precipitación pronosticada", "gota", "#2F6FB5", "lluvia"),
+    "altas": (f"Distritos con temperatura máxima de {TEMPERATURA_ALTA} °C a más", "termometro", "#E6550D", "temperatura"),
+    "bajas": (f"Distritos con temperatura mínima de {TEMPERATURA_BAJA} °C o menos", "copo", "#2171B5", "temperatura"),
+    "seco": ("Distritos sin precipitación pronosticada", "sol", "#D98C00", "lluvia"),
 }
 # Si la página del SENAMHI no trae el texto del pronóstico, la lluvia se lee del ícono (0 sin lluvia, 1 ligera,
 #   2 moderada, 3 fuerte o tormenta). Se armó comparando los íconos con los textos de días anteriores.
@@ -467,7 +468,7 @@ FUENTE_DENGUE = "Fuente: CDC-MINSA, Sala situacional de enfermedades metaxénica
 COLORES_DENGUE = {"confirmado": "#B42318", "probable": "#F5A48B", "anterior": "#1F6FB2", "otros": "#C3CDD8",
                   "sin signos": "#F5A48B", "con signos": "#D9452B", "grave": "#6B0A0A",
                   "femenino": "#C2185B", "masculino": "#1F6FB2"}
-INDICADORES_DENGUE = {"casos": ("Contagios", "personas"), "defunciones": ("Defunciones", "alerta")}
+INDICADORES_DENGUE = {"casos": ("Casos", "personas"), "defunciones": ("Defunciones", "alerta")}
 NIVELES_MAPA_DENGUE = {"division": ("Departamentos", "mapa"), "distritos": ("Distritos", "cuadricula")}
 
 
@@ -485,11 +486,12 @@ PATRON_SINPAD_EXCEL = "sinpad_emergencias"          # cualquier Excel que empiec
 FUENTE_SINPAD = "Fuente: INDECI, SINPAD (lista de emergencias). Elaboración: DRF-VMH."
 PERIODOS_SINPAD = {"dia": "Día", "semana": "Semana", "mes": "Mes"}
 PERIODO_INICIAL_SINPAD = "mes"
-# Colores de cada nivel de emergencia (como los registra el SINPAD: Nivel 1 a Nivel 5)
-COLORES_NIVEL = {1: "#FECC5C", 2: "#FD8D3C", 3: "#E31A1C", 4: "#9E0142", 5: "#4A0024"}
+# Colores de cada nivel de emergencia (como los registra el SINPAD: Nivel 1 a Nivel 5). Una sola gama de azules,
+#   del más claro (nivel 1) al más oscuro (nivel 5), igual que el resto del tablero.
+COLORES_NIVEL = {1: "#BFD6EE", 2: "#86B3DE", 3: "#4A86C5", 4: "#1D5A9E", 5: "#0B2A5B"}
 # Mapa por número de emergencias: (desde, nombre en la leyenda, color)
-CLASES_CONTEO_SINPAD = [(1, "1 emergencia", "#FCD5C5"), (2, "2 a 4", "#FB9A7A"), (5, "5 a 9", "#EF5A3C"),
-                        (10, "10 a 19", "#C11B1F"), (20, "20 a más", "#6F0B12")]
+CLASES_CONTEO_SINPAD = [(1, "1 emergencia", "#DCE9F6"), (2, "2 a 4", "#A7C8E8"), (5, "5 a 9", "#5F98D0"),
+                        (10, "10 a 19", "#2566AA"), (20, "20 a más", "#0B2A5B")]
 MODOS_SINPAD = {"conteo": ("N.º de emergencias", "ranking"), "nivel": ("Nivel más alto", "alerta")}
 TOP_PELIGROS = 10
 # Nombres del SINPAD que no son los del mapa: (departamento, provincia) -> provincia del mapa
@@ -498,6 +500,21 @@ ALIAS_PROVINCIAS_SINPAD = {
     ("CALLAO", "PROV. CONST. DEL CALLAO"): "CALLAO", ("CALLAO", "PROVINCIA CONSTITUCIONAL DEL CALLAO"): "CALLAO",
     ("LORETO", "PUTUMAYO"): "MAYNAS",       # provincia creada en 2014 (en el mapa sigue dentro de Maynas)
 }
+
+# ---- 1.11 Alertas de la portada ---------------------------------------------------------------------------
+# Seis alertas, dos por base (SINPAD, SENAMHI y dengue). Se calculan con los mismos datos que usan los tableros, así
+#   que cambian solas cuando se actualizan los datos. Se ven tres a la vez (una de cada base) y rotan.
+#   Al hacer clic, cada alerta abre su tablero.
+#   Roja = supera su umbral · azul = informativa (no lo supera) · gris = la base lleva días sin actualizarse.
+ALERTAS_SEGUNDOS = 7                 # segundos que se ve cada grupo de tres alertas
+UMBRAL_SINPAD_NIVEL = 4              # nivel de emergencia desde el que una emergencia se considera grave
+UMBRAL_SINPAD_24H = 10               # roja si en 24 horas hay al menos 10 emergencias (o alguna grave)
+UMBRAL_SINPAD_VARIACION = 20         # roja si los últimos 7 días superan en 20 % o más a los 7 días previos
+UMBRAL_SINPAD_7D_GRAVES = 10         # ... o si en los últimos 7 días hay al menos 10 emergencias graves
+UMBRAL_LLUVIA_FUERTE = 1             # roja si al menos 1 distrito tiene lluvia fuerte o tormenta pronosticada
+#   Temperaturas: roja si hay heladas (mínima de HELADA °C o menos) o máximas de UMBRALES_CALOR[-1] °C a más
+UMBRAL_DENGUE_VECES = 1.5            # roja si los casos de la semana son 1,5 veces o más los del año anterior
+ALERTA_DIAS_SIN_DATOS = {"sinpad": 2, "dengue": 14}   # días sin datos nuevos para marcar la alerta en gris
 
 
 # =============================================================================
@@ -2427,6 +2444,219 @@ def sinpad_del(sin, periodo, valor, niveles, peligros, dpto):
     d = sin["datos"]
     return filtrar_sinpad(d[(d["fecha"] >= inicio) & (d["fecha"] < fin)], niveles, peligros, dpto)
 
+
+# ---- 3.10 Alertas de la portada (SINPAD, SENAMHI y dengue) -----------------------------------------------
+def _plural(n, singular, plural):
+    return f"{numero(n)} {singular if n == 1 else plural}"
+
+
+def _grados(valor):
+    """-8 -> '−8 °C'"""
+    return f"{int(round(float(valor)))} °C".replace("-", "−")
+
+
+def _enumerar(nombres):
+    """['Piura', 'Tumbes', 'Lambayeque'] -> 'Piura, Tumbes y Lambayeque'"""
+    nombres = list(nombres)
+    if not nombres:
+        return ""
+    return nombres[0] if len(nombres) == 1 else ", ".join(nombres[:-1]) + " y " + nombres[-1]
+
+
+def _mayuscula(texto):
+    return texto[:1].upper() + texto[1:]
+
+
+def _alerta(base, etiqueta, titulo, texto, roja, href, referencia, aviso=None):
+    """Una alerta. roja=True: supera su umbral. aviso: la base lleva días sin actualizarse (se muestra en gris)."""
+    estado = "desactualizada" if aviso else ("roja" if roja else "informativa")
+    return {"base": base, "etiqueta": etiqueta, "titulo": titulo, "texto": texto, "href": href,
+            "referencia": referencia, "estado": estado, "aviso": aviso}
+
+
+def alertas_sinpad(sin):
+    """1) Emergencias de las 24 horas previas al último registro. 2) Últimos 7 días frente a los 7 días previos."""
+    if sin is None:
+        return []
+    d, hasta = sin["datos"], sin["hasta"]
+    aviso = (f"Sin registros nuevos desde el {hasta:%d/%m/%Y %H:%M}"
+             if ahora_lima() - hasta > pd.Timedelta(days=ALERTA_DIAS_SIN_DATOS["sinpad"]) else None)
+    corte = f"Último registro: {hasta:%d/%m/%Y %H:%M}"
+
+    u = d[d["fecha"] > hasta - pd.Timedelta(hours=24)]
+    n, graves = len(u), int((u["nivel"] >= UMBRAL_SINPAD_NIVEL).sum())
+    if n:
+        lugares = pd.Series(lugares_sinpad(u)).value_counts()
+        peligros = u["peligro_txt"].value_counts()
+        texto = (f"{_plural(graves, 'emergencia', 'emergencias')} de nivel {UMBRAL_SINPAD_NIVEL} o superior. "
+                 f"Mayor número en {lugares.index[0]} ({numero(lugares.iloc[0])}); peligro más recurrente: "
+                 f"{peligros.index[0].lower()} ({numero(peligros.iloc[0])}).")
+    else:
+        texto = "No se registraron emergencias en las 24 horas previas al último registro."
+    a1 = _alerta("sinpad", "SINPAD · Últimas 24 horas",
+                 _plural(n, "emergencia registrada", "emergencias registradas"), texto,
+                 graves > 0 or n >= UMBRAL_SINPAD_24H, f"{RUTA_SINPAD}?periodo=dia", corte, aviso)
+
+    u7 = d[d["fecha"] > hasta - pd.Timedelta(days=7)]
+    p7 = d[(d["fecha"] > hasta - pd.Timedelta(days=14)) & (d["fecha"] <= hasta - pd.Timedelta(days=7))]
+    n7, graves7 = len(u7), int((u7["nivel"] >= UMBRAL_SINPAD_NIVEL).sum())
+    var = variacion_pct(n7, len(p7)) if sin["desde"] <= hasta - pd.Timedelta(days=14) else None
+    partes = [f"{con_signo(var, 0)} % frente a los 7 días previos ({numero(len(p7))})"] if var is not None else []
+    if graves7:
+        partes.append(f"{numero(graves7)} de nivel {UMBRAL_SINPAD_NIVEL} o superior")
+    if n7:
+        peligros = u7["peligro_txt"].value_counts()
+        lugares = pd.Series(lugares_sinpad(u7)).value_counts().head(2)
+        detalle = (f"Peligro más recurrente: {peligros.index[0].lower()} ({porcentaje(peligros.iloc[0], n7)}); mayor "
+                   "número en " + _enumerar(f"{k} ({numero(v)})" for k, v in lugares.items()) + ".")
+        texto = (_mayuscula("; ".join(partes)) + ". " if partes else "") + detalle
+    else:
+        texto = "No se registraron emergencias en los últimos 7 días."
+    a2 = _alerta("sinpad", "SINPAD · Últimos 7 días", _plural(n7, "emergencia registrada", "emergencias registradas"),
+                 texto, (var is not None and var >= UMBRAL_SINPAD_VARIACION) or graves7 >= UMBRAL_SINPAD_7D_GRAVES,
+                 f"{RUTA_SINPAD}?periodo=dia", corte, aviso)
+    return [a1, a2]
+
+
+def alertas_pronostico(pron):
+    """1) Precipitaciones (lluvia fuerte o tormenta). 2) Temperaturas extremas (heladas y calor). Solo los días que
+    faltan; si el pronóstico ya venció, se usa el último y la alerta sale en gris."""
+    if pron is None:
+        return []
+    d = pron["datos"]
+    futuro = d[d["fecha"] >= ahora_lima().normalize()]
+    aviso = None
+    if futuro.empty:
+        futuro = d
+        aviso = f"Pronóstico vencido: último día, {dia_corto(pron['fechas'][-1])}"
+    f0, f1 = futuro["fecha"].min(), futuro["fecha"].max()
+    referencia = "Pronóstico " + (f"{dia_corto(f0)} – {dia_corto(f1)}" if f0 != f1 else dia_corto(f0))
+    claves = ["dpto", "provincia", "distrito"]
+
+    def n_dist(x):
+        return len(x.drop_duplicates(claves))
+
+    def principales(x, k=2):
+        return _enumerar(nombre_visible(v) for v in x.drop_duplicates(claves)["dpto"].value_counts().index[:k])
+
+    def dia_con_mas(x):
+        return x.drop_duplicates(claves + ["fecha"])["fecha"].value_counts().idxmax()
+
+    total = n_dist(futuro)
+    fuerte, lluvia = futuro[futuro["c_lluvia"] == 3], futuro[futuro["c_lluvia"] > 0]
+    moderada = futuro[futuro["c_lluvia"] == 2]
+    if not fuerte.empty:
+        dia = dia_con_mas(fuerte)
+        titulo = f"Lluvia fuerte o tormenta en {_plural(n_dist(fuerte), 'distrito', 'distritos')}"
+        texto = (f"Principalmente en {principales(fuerte)}; mayor número el {dia_largo(dia)}. Precipitaciones en "
+                 f"{numero(n_dist(lluvia))} de {numero(total)} distritos con pronóstico.")
+    elif not lluvia.empty:
+        dia = dia_con_mas(lluvia)
+        titulo = f"Precipitaciones en {_plural(n_dist(lluvia), 'distrito', 'distritos')}"
+        texto = (f"Sin lluvia fuerte ni tormenta prevista. Mayor número de distritos con precipitación en "
+                 f"{principales(lluvia)}" + (f"; lluvia moderada en {_plural(n_dist(moderada), 'distrito', 'distritos')}."
+                                             if not moderada.empty else "."))
+    else:
+        dia, titulo = f0, "Sin precipitaciones pronosticadas"
+        texto = f"Ningún distrito con precipitación prevista en el periodo del pronóstico."
+    a1 = _alerta("pronostico", "SENAMHI · Precipitaciones", titulo, texto, n_dist(fuerte) >= UMBRAL_LLUVIA_FUERTE,
+                 f"{RUTA_PRONOSTICO}?modo=lluvia&dia={dia:%Y-%m-%d}", referencia, aviso)
+
+    calor = UMBRALES_CALOR[-1]
+    helada, caliente = futuro[futuro["tmin"] <= HELADA], futuro[futuro["tmax"] >= calor]
+    partes, dia = [], f0
+    if not helada.empty:
+        r = helada.loc[helada["tmin"].idxmin()]
+        dia = r["fecha"]
+        partes.append(f"mínima más baja: {_grados(r['tmin'])} en {r['localidad']} ({nombre_visible(r['dpto'])}), "
+                      f"{dia_largo(r['fecha'])}")
+    if not caliente.empty:
+        r = caliente.loc[caliente["tmax"].idxmax()]
+        dia = dia if not helada.empty else r["fecha"]
+        partes.append(f"máxima de {calor} °C a más en {_plural(n_dist(caliente), 'distrito', 'distritos')} (hasta "
+                      f"{_grados(r['tmax'])} en {r['localidad']}, {nombre_visible(r['dpto'])})")
+    if not helada.empty:
+        titulo = f"Heladas en {_plural(n_dist(helada), 'distrito', 'distritos')}"
+    elif not caliente.empty:
+        titulo = f"Máxima de {calor} °C a más en {_plural(n_dist(caliente), 'distrito', 'distritos')}"
+    else:
+        titulo = "Sin temperaturas extremas pronosticadas"
+        partes = [f"ningún distrito con mínima de {HELADA} °C o menos ni máxima de {calor} °C a más"]
+    a2 = _alerta("pronostico", "SENAMHI · Temperaturas", titulo, _mayuscula("; ".join(partes)) + ".",
+                 not helada.empty or not caliente.empty, f"{RUTA_PRONOSTICO}?modo=temperatura&dia={dia:%Y-%m-%d}",
+                 referencia, aviso)
+    return [a1, a2]
+
+
+def alertas_dengue(den):
+    """1) Casos de la última semana completa (la última semana de la descarga es preliminar). 2) Defunciones del año
+    frente al año anterior a la misma fecha."""
+    if den is None:
+        return []
+    anio, se, nac = den["anio"], den["se"], den["nacional"]
+    hasta = fecha_datos(den)
+    aviso = (f"Sin actualización desde el {hasta:%d/%m/%Y}"
+             if ahora_lima() - hasta > pd.Timedelta(days=ALERTA_DIAS_SIN_DATOS["dengue"]) else None)
+    s = den["semanal"]
+    s = s[(s["amb"] == nac) & s["casos"].notna()]
+    act, ant = s[s["anio"] == anio].set_index("se"), s[s["anio"] == anio - 1].set_index("se")
+    ref = se - 1 if (se - 1) in act.index else se
+    v = float(act.at[ref, "casos"])
+    inicio = act.at[ref, "inicio"]
+    inicio = inicio_se(anio, ref) if pd.isna(inicio) else pd.Timestamp(inicio)
+    v_ant = float(ant.at[ref, "casos"]) if ref in ant.index else None
+    v_previa = float(act.at[ref - 1, "casos"]) if (ref - 1) in act.index else None
+    maximo = float(act.loc[act.index <= ref, "casos"].max())
+    fin = inicio + pd.Timedelta(days=6)
+    desde = str(inicio.day) if inicio.month == fin.month else fecha_corta(inicio, inicio.year != fin.year)
+    partes = [f"semana del {desde} al {fecha_corta(fin)}" + (", máximo semanal del año" if v >= maximo else "")]
+    if v_ant:
+        partes.append(f"{numero(v / v_ant, 1)} veces la misma semana de {anio - 1} ({numero(v_ant)})" if v / v_ant >= 2
+                      else f"{con_signo(variacion_pct(v, v_ant), 0)} % frente a la misma semana de {anio - 1}")
+    if ref != se:
+        partes.append(f"SE {se} (preliminar): {numero(act.at[se, 'casos'])} casos")
+    roja = (v_ant is not None and v >= v_ant * UMBRAL_DENGUE_VECES) or (v_previa is not None and v > v_previa)
+    a1 = _alerta("dengue", "Dengue · Casos semanales", f"{numero(v)} casos en la SE {ref}",
+                 _mayuscula("; ".join(partes)) + ".", roja, f"{RUTA_DENGUE}?ver=casos",
+                 f"Corte: SE {se} · {hasta:%d/%m/%Y}", aviso)
+
+    r = resumen_dengue(den, nac)
+    defs, defs_ant = r["def"] or 0, r["def_ant"]
+    deps = den["deps"]
+    partes = []
+    if defs_ant:
+        partes.append(f"{numero(defs / defs_ant, 1)} veces las registradas a la misma fecha de {anio - 1} "
+                      f"({numero(defs_ant)})" if defs / defs_ant >= 2 else
+                      f"{con_signo(variacion_pct(defs, defs_ant), 0)} % frente a la misma fecha de {anio - 1} "
+                      f"({numero(defs_ant)})")
+    if not deps.empty and deps["defunciones"].sum() > 0:
+        k = deps["defunciones"].idxmax()
+        partes.append(f"mayor número en {deps.at[k, 'nombre']} ({numero(deps.at[k, 'defunciones'])})")
+        if deps["mortalidad"].notna().any():
+            k = deps["mortalidad"].idxmax()
+            partes.append(f"mayor mortalidad en {deps.at[k, 'nombre']} ({numero(deps.at[k, 'mortalidad'], 1)} por "
+                          f"{POB_DENGUE_TXT})")
+    texto = _mayuscula("; ".join(partes)) + "." if partes else "Sin defunciones registradas en el año."
+    a2 = _alerta("dengue", "Dengue · Defunciones", f"{_plural(defs, 'defunción', 'defunciones')} en {anio}", texto,
+                 defs > 0 and (defs_ant is None or defs > defs_ant), f"{RUTA_DENGUE}?ver=defunciones",
+                 f"Acumulado al {hasta:%d/%m/%Y}", aviso)
+    return [a1, a2]
+
+
+def alertas_portada(pronostico, dengue, sinpad):
+    """Dos grupos de tres alertas (en cada grupo, una de cada base). Si una base falla, sus alertas no salen y la
+    portada sigue funcionando."""
+    grupos = [[], []]
+    for funcion, datos in ((alertas_sinpad, sinpad), (alertas_pronostico, pronostico), (alertas_dengue, dengue)):
+        try:
+            lista = funcion(datos)
+        except Exception as error:
+            print(f"[alertas] {funcion.__name__}: {type(error).__name__}: {error}", flush=True)
+            lista = []
+        for i, alerta in enumerate(lista[:2]):
+            grupos[i].append(alerta)
+    return [g for g in grupos if g]
+
 # =============================================================================
 # 4. GRÁFICOS  (una función por gráfico; todas devuelven una figura de Plotly)
 # =============================================================================
@@ -3572,7 +3802,7 @@ def grafico_barras_pronostico(pron, dia, modo, dpto):
     clases, col = cfg["clases"], f"c_{modo}"
     d = pronostico_del(pron, dia, dpto)
     if d.empty:
-        return figura_vacia("Sin pronóstico para esta selección.")
+        return figura_vacia("Sin información de pronóstico para la selección.")
     nacional = dpto == NACIONAL
     d = d.assign(grupo=d["dpto"].map(nombre_visible) if nacional else d["provincia"].replace("", OTRAS_LOCALIDADES))
     fig = go.Figure()
@@ -4379,6 +4609,38 @@ def tarjeta_seccion(numero_tarjeta, seccion, dato):
     ])
 
 
+ICONOS_ALERTA = {"sinpad": "alerta", "pronostico": "nube", "dengue": "virus"}
+
+
+def tarjeta_alerta(a):
+    """Una alerta de la portada (toda la tarjeta es un enlace a su tablero)."""
+    return dcc.Link(href=a["href"], className=f"alerta alerta-{a['estado']}", children=[
+        html.Div(className="alerta-cabeza", children=[
+            html.Span(icono(ICONOS_ALERTA[a["base"]]), className="alerta-icono"),
+            html.Span(a["etiqueta"], className="alerta-etiqueta"),
+            html.Span(className="alerta-pulso")]),
+        html.Strong(a["titulo"], className="alerta-titulo"),
+        html.P(a["texto"], className="alerta-texto"),
+        html.Div(className="alerta-pie", children=[
+            html.Span(a["aviso"] or a["referencia"], className="alerta-referencia"),
+            html.Span(["Ingresar al tablero", icono("flecha")], className="alerta-ir")])])
+
+
+def panel_alertas(grupos):
+    """Alertas de la portada: se ve un grupo de tres y, cada ALERTAS_SEGUNDOS, pasa al otro (se detiene con el
+    cursor encima)."""
+    if not grupos:
+        return None
+    return html.Aside(className="alertas", style={"--ciclo": f"{ALERTAS_SEGUNDOS * len(grupos)}s"},
+                      **{"aria-label": "Alertas"}, children=[
+        html.Div(className="alertas-cabeza", children=[
+            html.Span(className="alertas-vivo"), html.Span("Alertas"),
+            html.Span(className="alertas-puntos", children=[html.Span(className="alertas-punto") for _ in grupos])]),
+        html.Div(className="alertas-carrusel" + (" alertas-fijo" if len(grupos) == 1 else ""),
+                 children=[html.Div(className="alertas-grupo", children=[tarjeta_alerta(a) for a in g])
+                           for g in grupos])])
+
+
 def crear_portada(clima=None, base_id=None, inform=None, latam=None, costos=None, pronostico=None, dengue=None,
                   sinpad=None):
     datos = {}
@@ -4416,10 +4678,13 @@ def crear_portada(clima=None, base_id=None, inform=None, latam=None, costos=None
     visibles = [s for s in SECCIONES if not s.get("oculta")]
     tarjetas = [tarjeta_seccion(i, s, datos.get(s["ruta"], "En preparación"))
                 for i, s in enumerate(visibles, start=1)]
+    alertas = panel_alertas(alertas_portada(pronostico, dengue, sinpad))
+    titulos = html.Div(className="portada-titulos", children=[html.H1(TITULO_PORTADA),
+                                                               html.P(SUBTITULO_PORTADA, className="portada-sub")])
     return html.Div(className="portada", children=[
-        html.Header(className="portada-hero", children=html.Div(className="portada-interior", children=[
-            html.H1(TITULO_PORTADA),
-            html.P(SUBTITULO_PORTADA, className="portada-sub")])),
+        html.Header(className="portada-hero", children=html.Div(
+            className="portada-interior" + (" con-alertas" if alertas else ""),
+            children=[titulos] + ([alertas] if alertas else []))),
         html.Nav(tarjetas, className="portada-tarjetas", style={"--n": len(tarjetas)}, **{"aria-label": "Tableros"}),
     ])
 
@@ -4899,8 +5164,10 @@ def crear_layout_costos(costos):
 
 
 # ---- 5.9 Página: Pronóstico climático -------------------------------------------------------------
-def barra_lateral_pronostico(pron):
+def barra_lateral_pronostico(pron, dia=None):
     fechas = pron["fechas"]
+    valores = [f.strftime("%Y-%m-%d") for f in fechas]
+    dia = dia if dia in valores else valores[0]
     dptos = sorted(pron["datos"]["dpto"].unique())
     return html.Aside(className="lateral", children=[
         boton_portada(),
@@ -4909,16 +5176,20 @@ def barra_lateral_pronostico(pron):
         html.Div(className="seleccion", children=[html.Div(id="pron-lateral-dia", className="seleccion-pais"),
                                                   html.Div(id="pron-lateral-lugar", className="seleccion-dpto")]),
         html.Div(className="controles", children=[
-            html.Label([icono("calendario"), "Día"], className="control-etiqueta"),
-            dcc.RadioItems(id="pron-dia", value=fechas[0].strftime("%Y-%m-%d"), className="control-radio",
-                           options=[{"label": dia_largo(f).capitalize(), "value": f.strftime("%Y-%m-%d")}
-                                    for f in fechas]),
-            html.Label([icono("mapa"), "Departamento"], className="control-etiqueta"),
-            dcc.Dropdown(id="pron-dpto", value=NACIONAL, clearable=False,
-                         options=[{"label": "Todo el Perú", "value": NACIONAL}]
-                                 + [{"label": nombre_visible(d), "value": d} for d in dptos]),
-            html.Button("Volver a todo el Perú", id="pron-btn-reiniciar", n_clicks=0, className="boton-secundario")]),
-        html.P("Haz clic en el mapa para acercarte a un departamento.", className="lateral-ayuda"),
+            html.Div(className="paso-bloque paso-1", children=[
+                html.Label([html.Span("1", className="paso-num"), "Día del pronóstico"], className="control-etiqueta"),
+                dcc.RadioItems(id="pron-dia", value=dia, className="control-radio",
+                               options=[{"label": dia_largo(f).capitalize(), "value": v}
+                                        for f, v in zip(fechas, valores)])]),
+            html.Div(className="paso-bloque paso-2", children=[
+                html.Label([html.Span("2", className="paso-num"), "Ámbito geográfico"], className="control-etiqueta"),
+                dcc.Dropdown(id="pron-dpto", value=NACIONAL, clearable=False,
+                             options=[{"label": "Todo el Perú", "value": NACIONAL}]
+                                     + [{"label": nombre_visible(d), "value": d} for d in dptos])]),
+            html.Button("Restablecer ámbito nacional", id="pron-btn-reiniciar", n_clicks=0,
+                        className="boton-secundario")]),
+        html.P("Al seleccionar una provincia en el mapa, el tablero se acota a su departamento; una segunda selección "
+               "restablece el ámbito nacional.", className="lateral-ayuda"),
         cuadro_fuente(FUENTE_PRONOSTICO, f"Pronóstico hasta el {dia_largo(fechas[-1])}", "pronostico",
                       actualizado=pron["actualizado"]),
     ])
@@ -4949,24 +5220,26 @@ def tarjeta_pronostico(clave):
             html.Span(titulo, className="kpi-titulo")]),
         html.Div(id=f"pron-kpi-{clave}-valor", className="kpi-valor"),
         html.Div(id=f"pron-kpi-{clave}-nota", className="kpi-delta"),
-        html.Span(["Ver en el mapa", icono("flecha")], className="kpi-ver")])
+        html.Span(["Mostrar en el mapa", icono("flecha")], className="kpi-ver")])
 
 
-def botones_pronostico():
+def botones_pronostico(modo="lluvia"):
     """Los botones grandes que cambian lo que muestran el mapa, el detalle y los gráficos."""
     return html.Div(className="pildoras-fila", children=[
-        html.Span("Ver en el mapa:", className="pildoras-etiqueta"),
-        dcc.RadioItems(id="pron-modo", value="lluvia", className="pildoras", inline=True,
+        html.Span("Indicador del mapa:", className="pildoras-etiqueta"),
+        dcc.RadioItems(id="pron-modo", value=modo if modo in MODOS_PRONOSTICO else "lluvia", className="pildoras",
+                       inline=True,
                        options=[{"label": html.Span([icono(cfg["icono"]), cfg["boton"]], className="pildora"),
                                  "value": k} for k, cfg in MODOS_PRONOSTICO.items()])])
 
 
-def crear_layout_pronostico(pron):
-    """banda azul · 4 tarjetas-botón · [G1 mapa | detalle por distrito] · [G2 próximos días | G3 barras]"""
-    nota_mapa = ("cada provincia toma el color de su localidad más extrema; en gris, lo normal (sin lluvia o sin "
-                 "temperaturas altas ni bajas); en blanco, las provincias sin datos.")
+def crear_layout_pronostico(pron, modo=None, dia=None):
+    """banda azul · 4 tarjetas-botón · [G1 mapa | detalle por distrito] · [G2 próximos días | G3 barras]
+    modo y dia: vista inicial (llegan en el enlace, por ejemplo desde una alerta de la portada)."""
+    nota_mapa = ("cada provincia se clasifica según la localidad con la condición pronosticada más extrema; en gris, "
+                 "sin precipitación o sin temperaturas extremas; en blanco, provincias sin información.")
     if pron["sin_mapa"]:
-        nota_mapa += f" {len(pron['sin_mapa'])} localidades no se pudieron ubicar en el mapa (sí están en el detalle)."
+        nota_mapa += f" {len(pron['sin_mapa'])} localidades no georreferenciadas se incluyen solo en el detalle."
     detalle = html.Section(className="panel area-pron-detalle", children=[
         html.Header(className="panel-cabecera", children=[
             html.H3([html.Span("Detalle: ", className="panel-numero"),
@@ -4977,16 +5250,16 @@ def crear_layout_pronostico(pron):
         html.P(FUENTE_PRONOSTICO, className="panel-pie")])
     fila_1 = html.Div(className="fila fila-2", children=[
         panel("pron-graf-1", "", "pron-1", alto=620, numero_grafico=1, nota=nota_mapa, fuente=FUENTE_PRONOSTICO,
-              leyenda=botones_pronostico()), detalle])
+              leyenda=botones_pronostico(modo)), detalle])
     fila_2 = html.Div(className="fila fila-2", children=[
         panel("pron-graf-2", "", "pron-2", alto=520, numero_grafico=2, fuente=FUENTE_PRONOSTICO,
-              nota="la franja azul marca el día elegido."),
+              nota="la franja azul señala el día seleccionado."),
         panel("pron-graf-3", "", "pron-3", alto=520, numero_grafico=3, fuente=FUENTE_PRONOSTICO)])
     contenido = html.Main(className="contenido", children=[
         cabecera_pronostico(pron),
         html.Section(className="kpis-4", children=[tarjeta_pronostico(k) for k in TARJETAS_PRONOSTICO]),
         fila_1, fila_2])
-    return html.Div(className="app", children=[barra_lateral_pronostico(pron), contenido])
+    return html.Div(className="app", children=[barra_lateral_pronostico(pron, dia), contenido])
 
 
 def chip(texto, color):
@@ -5008,7 +5281,7 @@ def tabla_distritos(d, modo):
     else:
         t = t.sort_values([col, "tmax"], ascending=False)
     if t.empty:
-        return html.P("Ningún distrito para mostrar.", className="tabla-vacia"), 0
+        return html.P("Ningún distrito cumple la condición seleccionada.", className="tabla-vacia"), 0
     filas = []
     for _, r in t.head(400).iterrows():
         _, color, corto = cfg["clases"][int(r[col])]
@@ -5051,8 +5324,8 @@ def fecha_datos(den):
     return den["fin_se"] if not pd.isna(den["fin_se"]) else inicio_se(den["anio"], den["se"]) + pd.Timedelta(days=6)
 
 
-def barra_lateral_dengue(den):
-    """Filtros, en el orden en que se usan: qué ver, cómo ver el mapa y dónde."""
+def barra_lateral_dengue(den, indicador=None):
+    """Filtros, en el orden en que se usan: indicador, desagregación del mapa y ámbito geográfico."""
     hasta = fecha_datos(den)
     pildoras = lambda id_, opciones, valor: dcc.RadioItems(
         id=id_, value=valor, inline=True, className="pildoras pildoras-chicas",
@@ -5066,22 +5339,26 @@ def barra_lateral_dengue(den):
                                                   html.Div(id="dengue-lateral-lugar", className="seleccion-dpto")]),
         html.Div(className="controles", children=[
             html.Div(className="paso-bloque paso-1", children=[
-                html.Label([html.Span("1", className="paso-num"), "Ver"], className="control-etiqueta"),
-                pildoras("dengue-indicador", INDICADORES_DENGUE, "casos")]),
+                html.Label([html.Span("1", className="paso-num"), "Indicador"], className="control-etiqueta"),
+                pildoras("dengue-indicador", INDICADORES_DENGUE,
+                         indicador if indicador in INDICADORES_DENGUE else "casos")]),
             html.Div(className="paso-bloque paso-2", children=[
-                html.Label([html.Span("2", className="paso-num"), "Mapa por"], className="control-etiqueta"),
+                html.Label([html.Span("2", className="paso-num"), "Nivel de desagregación"],
+                           className="control-etiqueta"),
                 pildoras("dengue-nivel", NIVELES_MAPA_DENGUE, "division")]),
             html.Div(className="paso-bloque paso-3", children=[
-                html.Label([html.Span("3", className="paso-num"), "Ubicación"], className="control-etiqueta"),
+                html.Label([html.Span("3", className="paso-num"), "Ámbito geográfico"], className="control-etiqueta"),
                 dcc.Dropdown(id="dengue-dpto", value=den["nacional"], clearable=False,
                              options=[{"label": etiqueta_ambito(a, den["nacional"]), "value": a} for a in den["ambitos"]]),
                 dcc.Dropdown(id="dengue-prov", value=None, placeholder="Todas las provincias", disabled=True,
                              className="control-siguiente"),
                 dcc.Dropdown(id="dengue-dist", value=None, placeholder="Todos los distritos", disabled=True,
                              className="control-siguiente")]),
-            html.Button("Volver a todo el Perú", id="dengue-btn-reiniciar", n_clicks=0, className="boton-secundario")]),
-        html.P("Elige un departamento para ver sus provincias, una provincia para ver sus distritos o un distrito para "
-               "verlo solo. También puedes hacer clic en el mapa.", className="lateral-ayuda"),
+            html.Button("Restablecer ámbito nacional", id="dengue-btn-reiniciar", n_clicks=0,
+                        className="boton-secundario")]),
+        html.P("La selección de un departamento muestra sus provincias; la de una provincia, sus distritos; y la de un "
+               "distrito, únicamente ese distrito. La selección también puede realizarse desde el mapa.",
+               className="lateral-ayuda"),
         cuadro_fuente(FUENTE_DENGUE, f"Al {hasta:%d/%m/%Y}", "dengue", actualizado=den["actualizacion"]),
     ])
 
@@ -5106,8 +5383,9 @@ def tarjeta_dengue(clave):
         html.Div(id=f"dengue-kpi-{clave}-nota", className="kpi-delta")])
 
 
-def crear_layout_dengue(den):
-    """banda · 4 tarjetas · [N.º 1 evolución] · [N.º 2 mapa | N.º 3 ranking]"""
+def crear_layout_dengue(den, indicador=None):
+    """banda · 4 tarjetas · [N.º 1 evolución] · [N.º 2 mapa | N.º 3 ranking]
+    indicador: vista inicial ("casos" o "defunciones"; llega en el enlace, por ejemplo desde una alerta)."""
     f = FUENTE_DENGUE
     filas = [
         html.Div(className="fila", children=[
@@ -5119,22 +5397,23 @@ def crear_layout_dengue(den):
     contenido = html.Main(className="contenido", children=[
         cabecera_dengue(den),
         html.Section(className="kpis-4", children=[tarjeta_dengue(k) for k in TARJETAS_DENGUE])] + filas)
-    return html.Div(className="app", children=[barra_lateral_dengue(den), contenido])
+    return html.Div(className="app", children=[barra_lateral_dengue(den, indicador), contenido])
 
 
 # ---- 5.11 Página: Emergencias (SINPAD) --------------------------------------------------------------------
 TARJETAS_SINPAD = {   # clave: (título, ícono, color)
-    "total": ("Emergencias registradas", "alerta", "#C11B1F"),
+    "total": ("Emergencias registradas", "alerta", "#0b3a66"),
     "nivel": ("Emergencias de nivel 4 y 5", "medidor", COLORES_NIVEL[4]),
-    "peligro": ("Peligro más frecuente", "nube", "#2F6FB5"),
-    "lugar": ("Departamento con más emergencias", "mapa", "#0b3a66"),
+    "peligro": ("Peligro más frecuente", "nube", "#4A86C5"),
+    "lugar": ("Departamento con más emergencias", "mapa", "#3f6488"),
 }
 
 
-def barra_lateral_sinpad(sin):
+def barra_lateral_sinpad(sin, periodo=None):
     d = sin["datos"]
     peligros = d["peligro"].value_counts().index
-    opciones = opciones_periodo(sin, PERIODO_INICIAL_SINPAD)
+    periodo = periodo if periodo in PERIODOS_SINPAD else PERIODO_INICIAL_SINPAD
+    opciones = opciones_periodo(sin, periodo)
     return html.Aside(className="lateral", children=[
         boton_portada(),
         html.Div(className="marca", children=[html.Span("EM", className="marca-sigla"),
@@ -5144,18 +5423,17 @@ def barra_lateral_sinpad(sin):
         html.Div(className="controles", children=[
             html.Div(className="paso-bloque paso-1", children=[
                 html.Label([html.Span("1", className="paso-num"), "Periodo"], className="control-etiqueta"),
-                dcc.RadioItems(id="sin-periodo", value=PERIODO_INICIAL_SINPAD, inline=True,
+                dcc.RadioItems(id="sin-periodo", value=periodo, inline=True,
                                className="pildoras pildoras-chicas",
                                options=[{"label": html.Span(n, className="pildora"), "value": k}
                                         for k, n in PERIODOS_SINPAD.items()]),
                 dcc.Dropdown(id="sin-fecha", options=opciones, value=opciones[0]["value"], clearable=False)]),
             html.Div(className="paso-bloque paso-2", children=[
                 html.Label([html.Span("2", className="paso-num"), "Nivel de emergencia"], className="control-etiqueta"),
-                dcc.Checklist(id="sin-nivel", value=sorted(COLORES_NIVEL), inline=True,
-                              className="pildoras pildoras-chicas",
-                              options=[{"label": html.Span([html.Span(className="punto-nivel", style={"background": c}),
-                                                            f"Nivel {k}"], className="pildora"), "value": k}
-                                       for k, c in COLORES_NIVEL.items()])]),
+                dcc.Dropdown(id="sin-nivel", multi=True, value=[], placeholder="Todos los niveles", searchable=False,
+                             options=[{"label": html.Span([html.Span(className="punto-nivel", style={"background": c}),
+                                                           f"Nivel {k}"], className="opcion-nivel"), "value": k}
+                                      for k, c in COLORES_NIVEL.items()])]),
             html.Div(className="paso-bloque paso-3", children=[
                 html.Label([html.Span("3", className="paso-num"), "Peligro principal"], className="control-etiqueta"),
                 dcc.Dropdown(id="sin-peligro", multi=True, value=[], placeholder="Todos los peligros",
@@ -5165,9 +5443,9 @@ def barra_lateral_sinpad(sin):
                 dcc.Dropdown(id="sin-dpto", value=NACIONAL, clearable=False,
                              options=[{"label": "Todo el Perú", "value": NACIONAL}]
                                      + [{"label": nombre_visible(x), "value": x} for x in sorted(d["dpto"].unique())])]),
-            html.Button("Quitar filtros", id="sin-btn-reiniciar", n_clicks=0, className="boton-secundario")]),
-        html.P("Haz clic en el mapa para acercarte a un departamento; otro clic en él vuelve a todo el Perú.",
-               className="lateral-ayuda"),
+            html.Button("Restablecer filtros", id="sin-btn-reiniciar", n_clicks=0, className="boton-secundario")]),
+        html.P("Al seleccionar una provincia en el mapa, el tablero se acota a su departamento; una segunda selección "
+               "restablece el ámbito nacional.", className="lateral-ayuda"),
         cuadro_fuente(FUENTE_SINPAD, sin["hasta"].strftime("%d/%m/%Y %H:%M"), "sinpad",
                       actualizado=sin["actualizado"]),
     ])
@@ -5195,22 +5473,24 @@ def tarjeta_sinpad(clave):
 
 def botones_sinpad():
     return html.Div(className="pildoras-fila", children=[
-        html.Span("Ver en el mapa:", className="pildoras-etiqueta"),
+        html.Span("Indicador del mapa:", className="pildoras-etiqueta"),
         dcc.RadioItems(id="sin-modo", value="conteo", className="pildoras", inline=True,
                        options=[{"label": html.Span([icono(ic), nombre], className="pildora"), "value": k}
                                 for k, (nombre, ic) in MODOS_SINPAD.items()])])
 
 
-def crear_layout_sinpad(sin):
-    """banda azul · 4 tarjetas · [G1 mapa | detalle] · [G2 por día] · [G3 peligros | G4 lugares]"""
-    nota_mapa = "cada provincia según las emergencias registradas en el periodo; en blanco, las provincias sin emergencias."
+def crear_layout_sinpad(sin, periodo=None):
+    """banda azul · 4 tarjetas · [G1 mapa | detalle] · [G2 por día] · [G3 peligros | G4 lugares]
+    periodo: vista inicial ("dia", "semana" o "mes"; llega en el enlace, por ejemplo desde una alerta)."""
+    nota_mapa = ("provincias clasificadas según las emergencias registradas en el periodo; en blanco, provincias sin "
+                 "registros.")
     if sin["sin_mapa"]:
-        nota_mapa += f" {sin['sin_mapa']} emergencias no se pudieron ubicar en el mapa (sí están en el detalle)."
+        nota_mapa += f" {sin['sin_mapa']} emergencias no georreferenciadas se incluyen solo en el detalle."
     detalle = html.Section(className="panel area-sin-detalle", children=[
         html.Header(className="panel-cabecera", children=[
             html.H3([html.Span("Detalle: ", className="panel-numero"), html.Span(id="sin-tabla-titulo")],
                     className="panel-titulo"),
-            html.P("(De la más reciente a la más antigua)", className="panel-unidad")]),
+            html.P("(Orden cronológico descendente)", className="panel-unidad")]),
         html.Div(className="tabla-herramientas", children=[html.Span(id="sin-tabla-conteo", className="tabla-conteo")]),
         html.Div(id="sin-tabla", className="tabla-scroll"),
         html.P(FUENTE_SINPAD, className="panel-pie")])
@@ -5219,7 +5499,8 @@ def crear_layout_sinpad(sin):
               leyenda=botones_sinpad()), detalle])
     fila_2 = html.Div(className="fila", children=[
         panel("sin-graf-2", "", "sin-2", alto=400, numero_grafico=2, fuente=FUENTE_SINPAD,
-              nota="con «Día», se muestran los 14 días hasta el día elegido (franja azul).")])
+              nota="con el periodo «Día», se presentan los 14 días previos al día seleccionado, inclusive "
+                   "(franja azul).")])
     fila_3 = html.Div(className="fila fila-2", children=[
         panel("sin-graf-3", "", "sin-3", alto=560, numero_grafico=3, fuente=FUENTE_SINPAD),
         panel("sin-graf-4", "", "sin-4", alto=560, numero_grafico=4, fuente=FUENTE_SINPAD)])
@@ -5227,13 +5508,13 @@ def crear_layout_sinpad(sin):
         cabecera_sinpad(sin),
         html.Section(className="kpis-4", children=[tarjeta_sinpad(k) for k in TARJETAS_SINPAD]),
         fila_1, fila_2, fila_3])
-    return html.Div(className="app", children=[barra_lateral_sinpad(sin), contenido])
+    return html.Div(className="app", children=[barra_lateral_sinpad(sin, periodo), contenido])
 
 
 def tabla_sinpad(d):
     """Al lado del mapa: cada emergencia, de la más reciente a la más antigua."""
     if d.empty:
-        return html.P("Ninguna emergencia para mostrar.", className="tabla-vacia")
+        return html.P("No se registran emergencias para la selección.", className="tabla-vacia")
     filas = []
     for _, r in d.head(400).iterrows():
         color = COLORES_NIVEL.get(int(r["nivel"]), "#BDBDBD")
@@ -5693,10 +5974,7 @@ CSS += """
 .control-siguiente{margin-top:6px}
 .paso-bloque{border-left:4px solid var(--c);background:var(--fondo);border-radius:10px;padding:8px 10px 10px;margin-top:8px}
 .paso-bloque:first-child{margin-top:0}
-.paso-1{--c:#B42318;--fondo:#FDF1F0}
-.paso-2{--c:#0F766E;--fondo:#ECF7F5}
-.paso-3{--c:#B45309;--fondo:#FEF5EA}
-.paso-4{--c:#1F5FBF;--fondo:#EEF3FC}
+.paso-1,.paso-2,.paso-3,.paso-4{--c:#1B4F8A;--fondo:#F1F6FC}   /* un solo color en todos los filtros */
 .paso-bloque .control-etiqueta{color:var(--c);margin:0 0 6px;font-weight:750}
 .paso-num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;
   background:var(--c);color:#fff;font-size:12px;font-weight:800}
@@ -5710,6 +5988,79 @@ CSS += """
 .punto-nivel{display:inline-block;width:10px;height:10px;border-radius:50%;box-shadow:inset 0 0 0 1.5px #fff,0 0 0 1px rgba(0,0,0,.2)}
 .tabla-sinpad td.sin-fecha{color:var(--tinta-2);font-variant-numeric:tabular-nums;white-space:nowrap}
 .tabla-sinpad .tabla-chip{white-space:nowrap}
+.opcion-nivel{display:inline-flex;align-items:center;gap:6px}
+.paso-bloque .control-radio{gap:2px;font-size:13.5px}
+
+/* Alertas de la portada */
+.portada-interior.con-alertas{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,430px);gap:40px;align-items:start}
+.alertas{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0}
+.alertas-cabeza{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;letter-spacing:.14em;
+  text-transform:uppercase;color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.45)}
+.alertas-vivo{width:10px;height:10px;border-radius:50%;background:#ff3b3b;animation:alerta-latido 1.4s ease-in-out infinite}
+@keyframes alerta-latido{0%,100%{box-shadow:0 0 0 0 rgba(255,59,59,.75)}50%{box-shadow:0 0 0 7px rgba(255,59,59,0)}}
+.alertas-puntos{margin-left:auto;display:flex;gap:6px}
+.alertas-punto{position:relative;width:28px;height:5px;border-radius:3px;background:rgba(6,30,54,.55);overflow:hidden;
+  box-shadow:0 0 0 1px rgba(255,255,255,.4)}
+.alertas-punto::after{content:"";position:absolute;inset:0;background:#fff;transform:scaleX(0);transform-origin:left;
+  animation:alerta-avance var(--ciclo) linear infinite}
+.alertas-punto:nth-child(2)::after{animation-delay:calc(var(--ciclo) / 2)}
+@keyframes alerta-avance{0%{transform:scaleX(0);opacity:1}49.9%{transform:scaleX(1);opacity:1}50%,100%{transform:scaleX(1);opacity:0}}
+.alertas-carrusel{display:grid}
+.alertas-grupo{grid-area:1/1;display:flex;flex-direction:column;gap:10px;opacity:0;visibility:hidden;
+  animation:alerta-rota var(--ciclo) ease-in-out infinite}
+.alertas-grupo:nth-child(2){animation-delay:calc(var(--ciclo) / 2)}
+@keyframes alerta-rota{0%{opacity:0;visibility:visible;transform:translateY(10px)}
+  5%,45%{opacity:1;visibility:visible;transform:none}50%{opacity:0;visibility:hidden;transform:translateY(-8px)}
+  100%{opacity:0;visibility:hidden}}
+.alertas:hover .alertas-grupo,.alertas:hover .alertas-punto::after,
+.alertas:focus-within .alertas-grupo,.alertas:focus-within .alertas-punto::after{animation-play-state:paused}
+.alertas-fijo .alertas-grupo{animation:none;opacity:1;visibility:visible}
+.alertas-fijo~.alertas-puntos,.alertas-cabeza:has(+.alertas-fijo) .alertas-puntos{display:none}
+.alerta{display:flex;flex-direction:column;gap:3px;padding:11px 14px 9px;border-radius:14px;text-decoration:none;
+  color:#fff;border:1px solid rgba(255,255,255,.22);box-shadow:0 10px 26px rgba(0,0,0,.28);
+  transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
+.alerta:hover{transform:translateY(-2px);filter:brightness(1.06)}
+.alerta:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.alerta-roja{background:linear-gradient(135deg,#d01c24 0%,#9b0f16 100%);border-color:rgba(255,150,150,.6);
+  animation:alerta-brillo 2.2s ease-in-out infinite}
+@keyframes alerta-brillo{0%,100%{box-shadow:0 10px 26px rgba(0,0,0,.28),0 0 0 0 rgba(255,70,70,0)}
+  50%{box-shadow:0 10px 26px rgba(0,0,0,.28),0 0 0 5px rgba(255,70,70,.35)}}
+.alerta-informativa{background:rgba(11,42,91,.86);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.alerta-desactualizada{background:rgba(72,82,96,.9)}
+.alerta-cabeza{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:750;letter-spacing:.09em;
+  text-transform:uppercase;color:rgba(255,255,255,.88)}
+.alerta-icono{display:grid;place-items:center;width:24px;height:24px;border-radius:7px;background:rgba(255,255,255,.18)}
+.alerta-icono .icono{width:15px;height:15px}
+.alerta-pulso{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#fff;opacity:.9;
+  animation:alerta-parpadeo 1.2s ease-in-out infinite}
+.alerta-informativa .alerta-pulso,.alerta-desactualizada .alerta-pulso{display:none}
+@keyframes alerta-parpadeo{0%,100%{opacity:1}50%{opacity:.25}}
+.alerta-titulo{font-size:17px;line-height:1.2;font-weight:800;font-stretch:108%;letter-spacing:-.005em}
+.alerta-texto{font-size:12.5px;line-height:1.4;color:rgba(255,255,255,.92)}
+.alerta-pie{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:3px;padding-top:6px;
+  border-top:1px solid rgba(255,255,255,.22);font-size:11.5px;color:rgba(255,255,255,.8);font-variant-numeric:tabular-nums}
+.alerta-ir{display:inline-flex;align-items:center;gap:5px;padding:4px 11px;border-radius:999px;background:#fff;
+  color:#a3121a;font-size:12px;font-weight:750;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.18)}
+.alerta-informativa .alerta-ir{color:var(--pacifico)}
+.alerta-desactualizada .alerta-ir{color:#485260}
+.alerta-ir .icono{width:14px;height:14px;transition:transform .18s ease}
+.alerta:hover .alerta-ir .icono{transform:translateX(3px)}
+
+/* Tarjetas de la portada: línea divisoria entre el título y la descripción */
+.tarjeta .tarjeta-texto{margin-top:2px;padding-top:9px;border-top:1px solid rgba(15,47,80,.12)}
+@supports (grid-template-rows:subgrid){   /* las líneas quedan a la misma altura en todas las tarjetas */
+.portada-tarjetas{grid-auto-rows:auto 1fr auto auto}
+.tarjeta{grid-row:span 4;grid-template-rows:subgrid;row-gap:6px}}
+@media (max-width:1180px){
+.portada-interior.con-alertas{grid-template-columns:minmax(0,1fr);gap:22px}
+.alertas-grupo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:900px){
+.alertas-grupo{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){
+.alertas-grupo{grid-area:auto;animation:none;opacity:1;visibility:visible}
+.alertas-carrusel{gap:10px}
+.alertas-puntos{display:none}
+.alerta-roja,.alertas-vivo,.alerta-pulso{animation:none}}
 """
 
 PAGINA = ("<!DOCTYPE html><html lang='es'><head>{%metas%}<title>{%title%}</title>{%favicon%}{%css%}"
@@ -5726,9 +6077,10 @@ def registrar_navegacion(app, clima, base_id, inform, latam, costos, pronostico=
     """Muestra la portada o el tablero según la dirección de la página."""
     secciones = {s["ruta"]: s for s in SECCIONES}
 
-    @app.callback(Output("pagina", "children"), Input("url", "pathname"))
-    def mostrar_pagina(ruta):
+    @app.callback(Output("pagina", "children"), Input("url", "pathname"), Input("url", "search"))
+    def mostrar_pagina(ruta, busqueda):
         ruta = (ruta or "/").rstrip("/") or "/"
+        q = {k: v[0] for k, v in urllib.parse.parse_qs((busqueda or "").lstrip("?")).items() if v}
         pronostico = pronostico_vigente()   # el más reciente (se actualiza solo desde la web del SENAMHI)
         sinpad = sinpad_vigente()           # el más reciente (se actualiza solo desde GitHub)
         if ruta == RUTA_CLIMA and clima is not None:
@@ -5742,11 +6094,11 @@ def registrar_navegacion(app, clima, base_id, inform, latam, costos, pronostico=
         if ruta == RUTA_COSTOS and costos is not None:
             return crear_layout_costos(costos)
         if ruta == RUTA_PRONOSTICO and pronostico is not None:
-            return crear_layout_pronostico(pronostico)
+            return crear_layout_pronostico(pronostico, modo=q.get("modo"), dia=q.get("dia"))
         if ruta == RUTA_DENGUE and dengue is not None:
-            return crear_layout_dengue(dengue)
+            return crear_layout_dengue(dengue, indicador=q.get("ver"))
         if ruta == RUTA_SINPAD and sinpad is not None:
-            return crear_layout_sinpad(sinpad)
+            return crear_layout_sinpad(sinpad, periodo=q.get("periodo"))
         if ruta in secciones:
             seccion = dict(secciones[ruta])
             if ruta == RUTA_COSTOS and COSTOS_ERROR:   # muestra por qué no se pudo cargar
@@ -6397,20 +6749,20 @@ def registrar_callbacks_pronostico(app, geo_dptos):
         con_lluvia, fuertes = int((t["c_lluvia"] > 0).sum()), int((t["c_lluvia"] == 3).sum())
         altas, bajas = int((t["tmax"] >= TEMPERATURA_ALTA).sum()), int((t["tmin"] <= TEMPERATURA_BAJA).sum())
         secos = int((t["c_lluvia"] == 0).sum())
-        resumen = ["Se pronostica lluvia en ", html.Strong(f"{con_lluvia} de {total} distritos"),
-                   f" ({fuertes} con lluvia fuerte o tormenta). Habrá temperaturas altas ({TEMPERATURA_ALTA} °C a más) en ",
-                   html.Strong(f"{altas}"), f" distrito{'s' if altas != 1 else ''} y bajas ({TEMPERATURA_BAJA} °C o menos) en ",
-                   html.Strong(f"{bajas}"), "."]
+        resumen = ["Se pronostican precipitaciones en ", html.Strong(f"{con_lluvia} de {total} distritos"),
+                   f" ({fuertes} con lluvia fuerte o tormenta). Se prevén temperaturas máximas de {TEMPERATURA_ALTA} °C "
+                   "a más en ", html.Strong(f"{altas}"), f" distrito{'s' if altas != 1 else ''} y mínimas de "
+                   f"{TEMPERATURA_BAJA} °C o menos en ", html.Strong(f"{bajas}"), "."]
         de_total = html.Span(f" de {total}", className="kpi-unidad")
         return [dia_corto(fecha), lugar, f"{lugar}, {dia_largo(fecha)}", resumen,
                 [html.Span(str(con_lluvia)), de_total],
-                f"{fuertes} con lluvia fuerte o tormenta · {int((t['c_lluvia'] == 2).sum())} con lluvia moderada",
+                f"Fuerte o tormenta: {fuertes} · moderada: {int((t['c_lluvia'] == 2).sum())}",
                 [html.Span(str(altas)), html.Span(f" de {total}", className="kpi-unidad")],
-                f"{int((t['tmax'] >= UMBRALES_CALOR[-1]).sum())} con {UMBRALES_CALOR[-1]} °C a más",
+                f"Máxima de {UMBRALES_CALOR[-1]} °C a más: {int((t['tmax'] >= UMBRALES_CALOR[-1]).sum())}",
                 [html.Span(str(bajas)), html.Span(f" de {total}", className="kpi-unidad")],
-                f"{int((t['tmin'] <= HELADA).sum())} con helada ({HELADA} °C o menos)",
+                f"Heladas ({HELADA} °C o menos): {int((t['tmin'] <= HELADA).sum())}",
                 [html.Span(str(secos)), html.Span(f" de {total}", className="kpi-unidad")],
-                f"{int((t['c_seco'] == 0).sum())} con cielo despejado"]
+                f"Cielo despejado: {int((t['c_seco'] == 0).sum())}"]
 
     # Mapa y gráficos 2 y 3
     @app.callback([Output(f"pron-graf-{g}{parte}", prop) for g in (1, 2, 3)
@@ -6434,7 +6786,7 @@ def registrar_callbacks_pronostico(app, geo_dptos):
         return (grafico_mapa_pronostico(pron, dia, modo, dpto, geo_dptos),
                 f"Mapa de pronóstico: {cfg['tema']} en {donde}, {dc}", unidades_1[modo],
                 grafico_dias_pronostico(pron, dia, modo, dpto),
-                f"{cfg['tema'].capitalize()} en los próximos días: {donde}, {dias}", "(N.º de localidades)",
+                f"{cfg['tema'].capitalize()} pronosticadas por día: {donde}, {dias}", "(N.º de localidades)",
                 grafico_barras_pronostico(pron, dia, modo, dpto), *titulos_3[modo])
 
     # Detalle por distrito (al lado del mapa)
@@ -6609,9 +6961,8 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
         """'En el Perú, al 21 de noviembre de 2026, se han diagnosticado 125.811 casos de dengue y se han
         registrado 171 defunciones.'"""
         casos, defunciones = int(casos or 0), int(defunciones or 0)
-        return [f"{inicio} han diagnosticado ", html.Strong(f"{numero(casos)} caso{'s' if casos != 1 else ''} de dengue"),
-                " y se han registrado ",
-                html.Strong(f"{numero(defunciones)} defunci{'ones' if defunciones != 1 else 'ón'}"), "."]
+        return [f"{inicio} notificaron ", html.Strong(f"{numero(casos)} caso{'s' if casos != 1 else ''} de dengue"),
+                " y ", html.Strong(f"{numero(defunciones)} defunci{'ones' if defunciones != 1 else 'ón'}"), "."]
 
     @app.callback([Output("dengue-lateral-lugar", "children"), Output("dengue-titulo", "children"),
                    Output("dengue-sub", "children")]
@@ -6641,8 +6992,8 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                        f"Letalidad: {numero(defs / casos * 100, 2)} %" if casos else "Sin casos",
                        f"Incidencia {anio}", [html.Span("—" if pd.isna(inc) else numero(inc)), unidad],
                        f"{nombre_visible(d)}: {numero(deps.at[d, 'incidencia'])}" if d in deps.index else "",
-                       f"Peso en {nombre_visible(d)}", [html.Span(pct(casos, casos_dep) if casos_dep else "—")],
-                       f"de los casos del departamento"]
+                       f"Participación en {nombre_visible(d)}", [html.Span(pct(casos, casos_dep) if casos_dep else "—")],
+                       "del total de casos del departamento"]
         elif prov in provincias:                                # ---- una provincia
             z = zona(dep, prov)
             casos, defs = float(z["casos"].sum()), float(z["defunciones"].sum())
@@ -6692,7 +7043,7 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                 f"Del {fecha_corta(inicio_6, False)} al {fecha_corta(hasta, False)}"
                 + (f" · {numero(c6 / casos_pais * 100, 0)} % del año" if casos_pais else ""),
                 "Incidencia nacional", [html.Span(numero(inc_pais) if inc_pais is not None else "—"), unidad],
-                (f"Mayor: {mayor['nombre']} ({numero(mayor['incidencia'])})" if mayor is not None else "")]
+                (f"Mayor incidencia: {mayor['nombre']} ({numero(mayor['incidencia'])})" if mayor is not None else "")]
         return [lugar, f"{lugar}: dengue al {fecha_larga(hasta)}", sub] + valores
 
     # ---- Gráfico 1: evolución semanal ------------------------------------------------------------------------
@@ -6708,11 +7059,12 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
         if indicador == "defunciones":
             return (grafico_defunciones_semanales_dengue(den, serie),
                     f"Defunciones semanales por dengue, {anio - 1}–{anio}: {lugar}", f"(Número de defunciones{aviso})",
-                    nota(f"barras: {anio}; línea punteada: {anio - 1}. En azul, las últimas {SEMANAS_RECIENTES_DENGUE} semanas."))
+                    nota(f"barras: {anio}; línea discontinua: {anio - 1}. En azul, las últimas {SEMANAS_RECIENTES_DENGUE} "
+                         "semanas epidemiológicas."))
         return (grafico_casos_semanales_dengue(den, serie), f"Casos semanales de dengue, {anio - 3}–{anio}: {lugar}",
                 f"(Número de casos{aviso})",
-                nota(f"cada año se dibuja semana a semana sobre el calendario de {anio}; en rojo, la semana con más casos "
-                     "de cada año. La última semana es preliminar (línea punteada)."))
+                nota(f"cada serie anual se presenta por semana epidemiológica sobre el calendario de {anio}; en rojo, la "
+                     "semana con el mayor número de casos de cada año. La última semana es preliminar (línea punteada)."))
 
     # ---- Gráficos 2 (mapa) y 3 (ranking): por departamentos o por distritos ------------------------------------
     @lru_cache(maxsize=96)
@@ -6743,8 +7095,8 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             nombre = nombre_visible(d)
             mapa = grafico_mapa_provincias_dengue(den, indicador, d, geo_dptos)
             t2, u2 = f"{de_que} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
-            n2 = (f"número de {unidad} por provincia (suma de sus distritos). El CDC no publica la población por "
-                  "provincia; por eso aquí no se muestra la incidencia.")
+            n2 = (f"número de {unidad} por provincia (agregación de sus distritos). No se presenta la incidencia "
+                  "porque el CDC-MINSA no publica la población provincial.")
             tabla, _ = provincias_dengue(den, d)
             barras = grafico_barras_dengue(tabla, col, unidad, None)
             t3, u3 = f"{de_que} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
@@ -6762,7 +7114,8 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             else:
                 t2, u2 = f"Incidencia de dengue por distrito, {anio}: {area}", f"(Casos por {POB_DENGUE})"
                 n2 = (f"{nota_inc} La escala es la misma del mapa por departamentos (hasta "
-                      f"{numero(deps['incidencia'].max())}); los distritos que la superan se ven con el color más oscuro.")
+                      f"{numero(deps['incidencia'].max())}); los distritos que la superan se representan con el tono "
+                      "más oscuro.")
             z = zona(dep, prov)
             etiquetas = []
             for _, r in z.iterrows():
@@ -6840,7 +7193,7 @@ def registrar_callbacks_sinpad(app, geo_dptos):
                   State("sin-dpto", "value"), prevent_initial_call=True)
     def sincronizar_sinpad(clic, _n, actual):
         if ctx.triggered_id == "sin-btn-reiniciar":
-            return NACIONAL, sorted(COLORES_NIVEL), []
+            return NACIONAL, [], []
         sin = sinpad_vigente()
         if sin is None:
             return no_update, no_update, no_update
@@ -6892,9 +7245,9 @@ def registrar_callbacks_sinpad(app, geo_dptos):
                        f" {'fueron' if n45 != 1 else 'fue'} de nivel 4 o 5. El peligro más frecuente fue ",
                        html.Strong(conteo_peligro.index[0].lower()), f" ({numero(conteo_peligro.iloc[0])})."]
         else:
-            resumen = ["No se registraron emergencias con esta selección."]
+            resumen = ["No se registran emergencias para la selección."]
         if elegidos:
-            resumen.append(f" Filtro: {' · '.join(elegidos)}.")
+            resumen.append(f" Filtros aplicados: {' · '.join(elegidos)}.")
         texto = "kpi-valor kpi-valor-texto"
         valores = [
             [html.Span(numero(n))],
