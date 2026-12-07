@@ -79,7 +79,7 @@ BORDE_MAPA = "#696969"
 FUENTE = "Archivo"
 URL_FUENTES = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&display=swap"
 SEPARADOR_DECIMAL = ","
-SEPARADOR_MILES = "."
+SEPARADOR_MILES = "\u00a0"   # espacio que no se corta al final de una línea: 136 679 (pon "" para escribir todo junto)
 
 # Mapa del Perú: si no está en la carpeta, se descarga y se guarda ahí
 URL_GEOJSON = ("https://raw.githubusercontent.com/juaneladio/peru-geojson/"
@@ -526,7 +526,7 @@ def es_vacio(valor):
 
 
 def numero(valor, decimales=0):
-    """1234567.8 -> '1.234.567,8'"""
+    """1234567.8 -> '1 234 567,8' (separadores de SEPARADOR_MILES y SEPARADOR_DECIMAL)"""
     if es_vacio(valor):
         return "—"
     texto = f"{float(valor):,.{decimales}f}"
