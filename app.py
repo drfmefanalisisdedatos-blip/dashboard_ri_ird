@@ -1,4 +1,4 @@
- # =============================================================================
+# =============================================================================
 #  SEGUIMIENTO DE ÍNDICES DE DESASTRES - PERÚ
 #
 #  Páginas:
@@ -2497,7 +2497,7 @@ def alertas_sinpad(sin):
         detalle = _principales(u7["dpto"].map(nombre_visible)) if n7 else "Sin emergencias en los últimos 7 días"
     a2 = _alerta("sinpad", "SINPAD · Últimos 7 días", f"{_plural(n7, 'emergencia', 'emergencias')} en 7 días", detalle,
                  (var is not None and var >= UMBRAL_SINPAD_VARIACION) or graves7 >= UMBRAL_SINPAD_7D_GRAVES,
-                 f"{RUTA_SINPAD}?periodo=dia", fecha, aviso)
+                 f"{RUTA_SINPAD}?periodo=semana", fecha, aviso)
     return [a1, a2]
 
 
@@ -4305,43 +4305,8 @@ def barras_por_nivel(fig, tabla, eje, orientacion, texto_total, unidad="emergenc
     return totales
 
 
-def grafico_dias_sinpad(sin, periodo, valor, niveles, peligros, dpto):
-    """Gráfico 2: emergencias por día, apiladas por nivel. Mes y semana: sus días; día: los 14 días hasta ese día
-    (con franja azul en el día elegido)."""
-    inicio, fin = periodo_rango(periodo, valor)
-    if periodo == "dia":
-        elegido = inicio
-        inicio = inicio - pd.Timedelta(days=13)
-    else:
-        elegido = None
-    fin = min(fin, sin["hasta"].normalize() + pd.Timedelta(days=1))
-    dias = pd.date_range(inicio, fin - pd.Timedelta(days=1))
-    d = filtrar_sinpad(sin["datos"], niveles, peligros, dpto)
-    d = d[(d["dia"] >= inicio) & (d["dia"] < fin)]
-    if len(dias) == 0:
-        return figura_vacia("Sin emergencias para esta selección.")
-    tabla = d.pivot_table(index="dia", columns="nivel", values="codigo", aggfunc="count", fill_value=0)
-    tabla = tabla.reindex(index=dias, fill_value=0).reindex(columns=sorted(set(COLORES_NIVEL) | set(tabla.columns)),
-                                                             fill_value=0)
-    pocos = len(dias) <= 16
-    etiquetas = [f"{DIAS_SEMANA[x.weekday()][:3]} {x.day}" if pocos else f"{x.day:02d}/{x.month:02d}" for x in dias]
-    fig = go.Figure()
-    totales = barras_por_nivel(fig, tabla, etiquetas, "v", texto_total=True)
-    if elegido is not None and elegido in dias:
-        i = list(dias).index(elegido)
-        fig.add_shape(type="rect", xref="x", yref="paper", x0=i - 0.5, x1=i + 0.5, y0=0, y1=1, layer="below",
-                      fillcolor=C["azul_suave"], line=dict(width=0))
-    alto = max(float(totales.max()), 1.0)
-    fig.update_layout(barmode="stack", bargap=0.28 if pocos else 0.18, margin=dict(l=4, r=4, t=36, b=4),
-                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", font=dict(size=11.5)),
-                      xaxis=dict(type="category", tickfont=dict(size=11.5 if pocos else 10.5, color=C["tinta"]),
-                                 tickangle=0 if pocos else -45),
-                      yaxis=dict(title="N.º de emergencias", range=[0, alto * 1.15]))
-    return fig
-
-
 def grafico_ranking_sinpad(d, columna, tope, sin_datos="Sin emergencias para esta selección."):
-    """Gráficos 3 y 4: barras horizontales apiladas por nivel (peligros, departamentos o provincias)."""
+    """Gráficos 2 y 3: barras horizontales apiladas por nivel (peligros, departamentos o provincias)."""
     if d.empty:
         return figura_vacia(sin_datos)
     tabla = d.pivot_table(index=columna, columns="nivel", values="codigo", aggfunc="count", fill_value=0)
@@ -5432,7 +5397,7 @@ def botones_sinpad():
 
 
 def crear_layout_sinpad(sin, periodo=None):
-    """banda azul · 4 tarjetas · [G1 mapa | detalle] · [G2 por día] · [G3 peligros | G4 lugares]
+    """banda azul · 4 tarjetas · [G1 mapa | detalle] · [G2 peligros | G3 lugares]
     periodo: vista inicial ("dia", "semana" o "mes"; llega en el enlace, por ejemplo desde una alerta)."""
     nota_mapa = ("provincias clasificadas según las emergencias registradas en el periodo; en blanco, provincias sin "
                  "registros.")
@@ -5449,17 +5414,13 @@ def crear_layout_sinpad(sin, periodo=None):
     fila_1 = html.Div(className="fila fila-2", children=[
         panel("sin-graf-1", "", "sin-1", alto=620, numero_grafico=1, nota=nota_mapa, fuente=FUENTE_SINPAD,
               leyenda=botones_sinpad()), detalle])
-    fila_2 = html.Div(className="fila", children=[
-        panel("sin-graf-2", "", "sin-2", alto=400, numero_grafico=2, fuente=FUENTE_SINPAD,
-              nota="con el periodo «Día», se presentan los 14 días previos al día seleccionado, inclusive "
-                   "(franja azul).")])
-    fila_3 = html.Div(className="fila fila-2", children=[
-        panel("sin-graf-3", "", "sin-3", alto=560, numero_grafico=3, fuente=FUENTE_SINPAD),
-        panel("sin-graf-4", "", "sin-4", alto=560, numero_grafico=4, fuente=FUENTE_SINPAD)])
+    fila_2 = html.Div(className="fila fila-2", children=[
+        panel("sin-graf-2", "", "sin-2", alto=560, numero_grafico=2, fuente=FUENTE_SINPAD),
+        panel("sin-graf-3", "", "sin-3", alto=560, numero_grafico=3, fuente=FUENTE_SINPAD)])
     contenido = html.Main(className="contenido", children=[
         cabecera_sinpad(sin),
         html.Section(className="kpis-4", children=[tarjeta_sinpad(k) for k in TARJETAS_SINPAD]),
-        fila_1, fila_2, fila_3])
+        fila_1, fila_2])
     return html.Div(className="app", children=[barra_lateral_sinpad(sin, periodo), contenido])
 
 
@@ -5944,8 +5905,8 @@ CSS += """
 .paso-bloque .control-radio{gap:2px;font-size:13.5px}
 
 /* Alertas de la portada: tres a la vista; suben de una en una */
-.portada-hero{padding:44px 0 150px;min-height:0}
-.portada-tarjetas{margin-top:-118px}
+.portada-hero{padding:44px 0 172px;min-height:0}
+.portada-tarjetas{margin-top:-96px}
 .portada-interior.con-alertas{display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,460px);gap:36px;align-items:center}
 .portada-interior.con-alertas h1{margin-top:0;font-size:clamp(32px,2.4vw + 8px,42px);max-width:none;text-wrap:balance}
 .portada-interior.con-alertas .portada-sub{margin-top:14px;font-size:17px}
@@ -5999,6 +5960,10 @@ CSS += """
 .tarjeta{grid-row:span 4;grid-template-rows:subgrid;row-gap:5px}}
 /* Tarjetas más anchas y más bajas */
 .portada-interior,.portada-tarjetas{max-width:1600px}
+/* El título queda alineado con las tarjetas y las alertas se acercan al borde derecho de la pantalla */
+.portada-interior.con-alertas{max-width:none;padding-left:max(48px,calc((100% - 1600px) / 2 + 48px));
+  padding-right:max(48px,min(64px,calc((100% - 1600px) / 2 + 48px)))}
+.portada-interior.con-alertas .portada-titulos{max-width:880px}   /* título en dos líneas */
 .tarjeta{padding:14px 16px;row-gap:5px}
 .tarjeta h2{font-size:16.5px}
 .tarjeta .tarjeta-texto{font-size:12.5px;line-height:1.4;padding-top:8px}
@@ -7209,30 +7174,27 @@ def registrar_callbacks_sinpad(app, geo_dptos):
         return [periodo_lateral(periodo, fecha), lugar, f"{lugar}, {texto_periodo}", resumen,
                 f"{nombre_grupo.capitalize()} con más emergencias", texto, texto] + valores
 
-    # Mapa y gráficos 2, 3 y 4
-    @app.callback([Output(f"sin-graf-{g}{parte}", prop) for g in (1, 2, 3, 4)
+    # Mapa (gráfico 1) y gráficos 2 (peligros) y 3 (departamentos o provincias)
+    @app.callback([Output(f"sin-graf-{g}{parte}", prop) for g in (1, 2, 3)
                    for parte, prop in (("", "figure"), ("-titulo", "children"), ("-unidad", "children"))],
                   *filtros, Input("sin-modo", "value"))
     def actualizar_graficos_sinpad(periodo, fecha, niveles, peligros, dpto, modo):
         sin, dpto = vigente(dpto)
         if sin is None or not fecha:
-            return [no_update] * 12
+            return [no_update] * 9
         d = sinpad_del(sin, periodo, fecha, niveles, peligros, dpto)
         nacional = dpto == NACIONAL
         donde = "el Perú" if nacional else nombre_visible(dpto)
         texto_periodo = periodo_texto(periodo, fecha)
         unidad_1 = {"conteo": "(N.º de emergencias registradas en cada provincia)",
                     "nivel": "(Nivel de emergencia más alto registrado en cada provincia)"}[modo]
-        titulo_2 = (f"Emergencias por día: {donde}, 14 días hasta el {fecha_texto(pd.Timestamp(fecha))}"
-                    if periodo == "dia" else f"Emergencias por día: {donde}, {texto_periodo}")
         por_nivel = "(N.º de emergencias, según el nivel de emergencia)"
-        g4 = d.assign(lugar=lugares_sinpad(d)) if nacional else d.assign(lugar=d["provincia_txt"].replace("", "—"))
+        g3 = d.assign(lugar=lugares_sinpad(d)) if nacional else d.assign(lugar=d["provincia_txt"].replace("", "—"))
         return (grafico_mapa_sinpad(sin, d, modo, dpto, geo_dptos),
                 f"Mapa de emergencias por provincia: {donde}, {texto_periodo}", unidad_1,
-                grafico_dias_sinpad(sin, periodo, fecha, niveles, peligros, dpto), titulo_2, por_nivel,
                 grafico_ranking_sinpad(d, "peligro_txt", TOP_PELIGROS),
                 f"Emergencias por peligro principal: {donde}, {texto_periodo}", por_nivel,
-                grafico_ranking_sinpad(g4, "lugar", 26 if nacional else 15),
+                grafico_ranking_sinpad(g3, "lugar", 26 if nacional else 15),
                 f"Emergencias por {'departamento' if nacional else 'provincia'}: {donde}, {texto_periodo}", por_nivel)
 
     # Detalle (al lado del mapa)
