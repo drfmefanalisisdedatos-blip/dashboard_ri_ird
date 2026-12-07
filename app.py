@@ -499,14 +499,13 @@ ALIAS_PROVINCIAS_SINPAD = {
 # Seis alertas, dos por base (SINPAD, SENAMHI y dengue). Se calculan con los mismos datos que usan los tableros, así
 #   que cambian solas cuando se actualizan los datos. Se ven tres a la vez y suben de una en una: la de
 #   arriba sale y entra una nueva por abajo (con el cursor encima, se detienen).
-#   Al hacer clic, cada alerta abre su tablero.
+#   Cada alerta muestra un dato que ya está en su tablero (una tarjeta o un gráfico). Al hacer clic, el tablero se
+#   abre en esa misma vista, baja hasta ese elemento y lo resalta un momento.
 #   Roja = supera su umbral · azul = informativa (no lo supera) · gris = la base lleva días sin actualizarse.
 ALERTAS_SEGUNDOS = 5                 # segundos entre un movimiento y el siguiente
 ALERTAS_VISIBLES = 3                 # alertas a la vista (van subiendo de una en una)
-UMBRAL_SINPAD_NIVEL = 4              # nivel de emergencia desde el que una emergencia se considera grave
-UMBRAL_SINPAD_24H = 10               # roja si en 24 horas hay al menos 10 emergencias (o alguna grave)
-UMBRAL_SINPAD_VARIACION = 20         # roja si los últimos 7 días superan en 20 % o más a los 7 días previos
-UMBRAL_SINPAD_7D_GRAVES = 10         # ... o si en los últimos 7 días hay al menos 10 emergencias graves
+UMBRAL_SINPAD_DIA = 10               # SINPAD, Día: roja con 10 emergencias o más en el día (o alguna de nivel 4 o 5)
+UMBRAL_SINPAD_MES_GRAVES = 10        # SINPAD, Mes: roja con 10 emergencias o más de nivel 4 y 5 en el mes
 UMBRAL_LLUVIA_FUERTE = 1             # roja si al menos 1 distrito tiene lluvia fuerte o tormenta pronosticada
 #   Temperaturas: roja si hay heladas (mínima de HELADA °C o menos) o máximas de UMBRALES_CALOR[-1] °C a más
 UMBRAL_DENGUE_VECES = 1.5            # roja si los casos de la semana son 1,5 veces o más los del año anterior
@@ -2456,14 +2455,6 @@ def _enumerar(nombres):
     return ", ".join(nombres[:-1]) + f" {y} " + ultimo
 
 
-def _principales(nombres, k=2):
-    """Los k lugares que más se repiten: 'Principalmente en Piura y Tumbes'."""
-    conteo = pd.Series(list(nombres)).value_counts()
-    if conteo.empty:
-        return ""
-    return ("En " if len(conteo) == 1 else "Principalmente en ") + _enumerar(conteo.index[:k])
-
-
 def _alerta(base, etiqueta, titulo, detalle, roja, href, fecha, aviso=None):
     """Una alerta. roja=True: supera su umbral. aviso: la base lleva días sin actualizarse (se muestra en gris y el
     aviso reemplaza a la fecha)."""
@@ -2473,93 +2464,70 @@ def _alerta(base, etiqueta, titulo, detalle, roja, href, fecha, aviso=None):
 
 
 def alertas_sinpad(sin):
-    """1) Emergencias de las 24 horas previas al último registro. 2) Últimos 7 días frente a los 7 días previos."""
+    """1) Tarjeta "Emergencias registradas" en la vista Día (último día con registros).
+    2) Tarjeta "Emergencias de nivel 4 y 5" en la vista Mes (mes en curso)."""
     if sin is None:
         return []
-    d, hasta = sin["datos"], sin["hasta"]
+    hasta = sin["hasta"]
     aviso = (f"Sin datos desde {hasta:%d/%m}"
              if ahora_lima() - hasta > pd.Timedelta(days=ALERTA_DIAS_SIN_DATOS["sinpad"]) else None)
-    fecha = f"{hasta:%d/%m} · {hasta:%H:%M} h"
 
-    u = d[d["fecha"] > hasta - pd.Timedelta(hours=24)]
-    n, graves = len(u), int((u["nivel"] >= UMBRAL_SINPAD_NIVEL).sum())
-    a1 = _alerta("sinpad", "SINPAD · Últimas 24 horas", _plural(n, "emergencia registrada", "emergencias registradas"),
-                 _principales(u["dpto"].map(nombre_visible)) if n else "Sin emergencias en las últimas 24 horas",
-                 graves > 0 or n >= UMBRAL_SINPAD_24H, f"{RUTA_SINPAD}?periodo=dia", fecha, aviso)
+    dia = opciones_periodo(sin, "dia")[0]["value"]
+    d = sinpad_del(sin, "dia", dia, [], [], NACIONAL)
+    n, graves = len(d), int((d["nivel"] >= 4).sum())
+    n_dist, n_dep = (d.groupby(["dpto", "provincia", "distrito"]).ngroups, d["dpto"].nunique()) if n else (0, 0)
+    f = pd.Timestamp(dia)
+    cuando = "Hoy" if f.normalize() == ahora_lima().normalize() else f"{f.day} {MESES_CORTOS[f.month - 1]}"
+    hora = f" · hasta {hasta:%H:%M} h" if f.normalize() == hasta.normalize() else ""
+    a1 = _alerta("sinpad", "SINPAD · Emergencias del día", _plural(n, "emergencia registrada", "emergencias registradas"),
+                 (f"En {_plural(n_dist, 'distrito', 'distritos')} de {_plural(n_dep, 'departamento', 'departamentos')}"
+                  if n else "Sin emergencias registradas en el día"),
+                 graves > 0 or n >= UMBRAL_SINPAD_DIA, f"{RUTA_SINPAD}?periodo=dia&ir=sin-kpi-total-valor",
+                 cuando + hora, aviso)
 
-    u7 = d[d["fecha"] > hasta - pd.Timedelta(days=7)]
-    p7 = d[(d["fecha"] > hasta - pd.Timedelta(days=14)) & (d["fecha"] <= hasta - pd.Timedelta(days=7))]
-    n7, graves7 = len(u7), int((u7["nivel"] >= UMBRAL_SINPAD_NIVEL).sum())
-    var = variacion_pct(n7, len(p7)) if sin["desde"] <= hasta - pd.Timedelta(days=14) else None
-    if var is not None:
-        detalle = f"{con_signo(var, 0)} % frente a los 7 días previos"
-    else:
-        detalle = _principales(u7["dpto"].map(nombre_visible)) if n7 else "Sin emergencias en los últimos 7 días"
-    a2 = _alerta("sinpad", "SINPAD · Últimos 7 días", f"{_plural(n7, 'emergencia', 'emergencias')} en 7 días", detalle,
-                 (var is not None and var >= UMBRAL_SINPAD_VARIACION) or graves7 >= UMBRAL_SINPAD_7D_GRAVES,
-                 f"{RUTA_SINPAD}?periodo=semana", fecha, aviso)
+    mes = opciones_periodo(sin, "mes")[0]["value"]
+    d = sinpad_del(sin, "mes", mes, [], [], NACIONAL)
+    n, graves = len(d), int((d["nivel"] >= 4).sum())
+    f = pd.Timestamp(mes)
+    nombre_mes = MESES_LARGOS[f.month - 1]
+    a2 = _alerta("sinpad", "SINPAD · Emergencias del mes",
+                 f"{_plural(graves, 'emergencia', 'emergencias')} de nivel 4 y 5",
+                 f"De {_plural(n, 'emergencia', 'emergencias')} en {nombre_mes}",
+                 graves >= UMBRAL_SINPAD_MES_GRAVES, f"{RUTA_SINPAD}?periodo=mes&ir=sin-kpi-nivel-valor",
+                 nombre_mes.capitalize(), aviso)
     return [a1, a2]
 
 
 def alertas_pronostico(pron):
-    """1) Precipitaciones (lluvia fuerte o tormenta). 2) Temperaturas extremas: heladas (mínima de HELADA °C o menos)
-    y calor intenso (máxima de UMBRALES_CALOR[-1] °C a más). Solo los días que faltan; si el pronóstico ya venció,
-    se usa el último y la alerta sale en gris."""
+    """Tarjetas del pronóstico de hoy (o del primer día disponible): 1) "Distritos con precipitación pronosticada"
+    y 2) heladas, que se ven en la tarjeta de temperaturas bajas. Si el pronóstico ya venció, sale en gris."""
     if pron is None:
         return []
-    d = pron["datos"]
-    futuro = d[d["fecha"] >= ahora_lima().normalize()]
-    aviso = None
-    if futuro.empty:
-        futuro = d
-        aviso = f"Vencido el {pron['fechas'][-1]:%d/%m}"
-    f0, f1 = futuro["fecha"].min(), futuro["fecha"].max()
-    if f0 == f1:
-        fecha = f"{f0.day} {MESES_CORTOS[f0.month - 1]}"
-    elif f0.month == f1.month:
-        fecha = f"{f0.day} al {f1.day} {MESES_CORTOS[f1.month - 1]}"
-    else:
-        fecha = f"{f0.day} {MESES_CORTOS[f0.month - 1]} al {f1.day} {MESES_CORTOS[f1.month - 1]}"
-    claves = ["dpto", "provincia", "distrito"]
+    hoy = ahora_lima().normalize()
+    fechas = list(pron["fechas"])
+    siguientes = [f for f in fechas if f >= hoy]
+    aviso = None if siguientes else f"Vencido el {fechas[-1]:%d/%m}"
+    f = siguientes[0] if siguientes else fechas[-1]
+    dia = f.strftime("%Y-%m-%d")
+    t = por_distrito(pronostico_del(pron, dia, NACIONAL))
+    cuando = "Hoy" if f == hoy else dia_corto(f)
+    con_lluvia, fuertes = int((t["c_lluvia"] > 0).sum()), int((t["c_lluvia"] == 3).sum())
+    moderada = int((t["c_lluvia"] == 2).sum())
+    a1 = _alerta("pronostico", "SENAMHI · Precipitaciones", f"Lluvias en {_plural(con_lluvia, 'distrito', 'distritos')}",
+                 f"Fuerte o tormenta: {fuertes} · moderada: {moderada}", fuertes >= UMBRAL_LLUVIA_FUERTE,
+                 f"{RUTA_PRONOSTICO}?dia={dia}&modo=lluvia&ir=pron-kpi-lluvia", cuando, aviso)
 
-    def n_dist(x):
-        return len(x.drop_duplicates(claves))
-
-    def lugares(x):
-        return _principales(x.drop_duplicates(claves)["dpto"].map(nombre_visible))
-
-    def dia_con_mas(x):
-        return x.drop_duplicates(claves + ["fecha"])["fecha"].value_counts().idxmax()
-
-    fuerte, lluvia = futuro[futuro["c_lluvia"] == 3], futuro[futuro["c_lluvia"] > 0]
-    if not fuerte.empty:
-        dia, titulo, detalle = (dia_con_mas(fuerte), f"Lluvia fuerte en {_plural(n_dist(fuerte), 'distrito', 'distritos')}",
-                                lugares(fuerte))
-    elif not lluvia.empty:
-        dia, titulo, detalle = (dia_con_mas(lluvia), f"Lluvias en {_plural(n_dist(lluvia), 'distrito', 'distritos')}",
-                                lugares(lluvia))
-    else:
-        dia, titulo, detalle = f0, "Sin lluvias pronosticadas", "Ningún distrito con precipitación prevista"
-    a1 = _alerta("pronostico", "SENAMHI · Precipitaciones", titulo, detalle, n_dist(fuerte) >= UMBRAL_LLUVIA_FUERTE,
-                 f"{RUTA_PRONOSTICO}?modo=lluvia&dia={dia:%Y-%m-%d}", fecha, aviso)
-
-    helada, caliente = futuro[futuro["tmin"] <= HELADA], futuro[futuro["tmax"] >= UMBRALES_CALOR[-1]]
-    if not helada.empty:
-        dia, titulo, detalle = (dia_con_mas(helada), f"Heladas en {_plural(n_dist(helada), 'distrito', 'distritos')}",
-                                lugares(helada))
-    elif not caliente.empty:
-        dia, titulo, detalle = (dia_con_mas(caliente),
-                                f"Calor intenso en {_plural(n_dist(caliente), 'distrito', 'distritos')}", lugares(caliente))
-    else:
-        dia, titulo, detalle = f0, "Sin temperaturas extremas", "Sin heladas ni calor intenso pronosticados"
-    a2 = _alerta("pronostico", "SENAMHI · Temperaturas", titulo, detalle, not helada.empty or not caliente.empty,
-                 f"{RUTA_PRONOSTICO}?modo=temperatura&dia={dia:%Y-%m-%d}", fecha, aviso)
+    heladas, bajas = int((t["tmin"] <= HELADA).sum()), int((t["tmin"] <= TEMPERATURA_BAJA).sum())
+    a2 = _alerta("pronostico", "SENAMHI · Temperaturas bajas",
+                 f"Heladas en {_plural(heladas, 'distrito', 'distritos')}",
+                 f"Mínima de {TEMPERATURA_BAJA} °C o menos en {_plural(bajas, 'distrito', 'distritos')}", heladas > 0,
+                 f"{RUTA_PRONOSTICO}?dia={dia}&modo=temperatura&ir=pron-kpi-bajas", cuando, aviso)
     return [a1, a2]
 
 
 def alertas_dengue(den):
-    """1) Casos de la última semana completa (la última semana de la descarga es preliminar y sale incompleta).
-    2) Defunciones del año (roja si superan a las del año anterior a la misma fecha)."""
+    """1) Gráfico N.º 1: casos de la última semana completa (la última semana de la descarga es preliminar; el
+    gráfico la muestra aparte). 2) Tarjeta "Defunciones" del año."""
     if den is None:
         return []
     anio, se, nac = den["anio"], den["se"], den["nacional"]
@@ -2575,24 +2543,22 @@ def alertas_dengue(den):
     inicio = act.at[ref, "inicio"]
     inicio = inicio_se(anio, ref) if pd.isna(inicio) else pd.Timestamp(inicio)
     fin = inicio + pd.Timedelta(days=6)
-    semana = (f"Del {inicio.day} al {fin.day} de {MESES_LARGOS[fin.month - 1]}" if inicio.month == fin.month else
-              f"Del {inicio.day} de {MESES_LARGOS[inicio.month - 1]} al {fin.day} de {MESES_LARGOS[fin.month - 1]}")
+    semana = (f"Del {inicio.day} al {fin.day} {MESES_CORTOS[fin.month - 1]}" if inicio.month == fin.month else
+              f"Del {inicio.day} {MESES_CORTOS[inicio.month - 1]} al {fin.day} {MESES_CORTOS[fin.month - 1]}")
     v_ant = float(ant.at[ref, "casos"]) if ref in ant.index else None
     v_previa = float(act.at[ref - 1, "casos"]) if (ref - 1) in act.index else None
     maximo = float(act.loc[act.index <= ref, "casos"].max())
-    detalle = semana + (", máximo del año" if v >= maximo else "")
     roja = (v_ant is not None and v >= v_ant * UMBRAL_DENGUE_VECES) or (v_previa is not None and v > v_previa)
-    a1 = _alerta("dengue", "Dengue · Casos por semana", f"{_plural(v, 'caso', 'casos')} en una semana", detalle, roja,
-                 f"{RUTA_DENGUE}?ver=casos", fecha, aviso)
+    a1 = _alerta("dengue", "Dengue · Casos por semana", f"{_plural(v, 'caso', 'casos')} en una semana",
+                 semana + (" · la más alta del año" if v >= maximo else ""), roja,
+                 f"{RUTA_DENGUE}?ver=casos&ir=dengue-graf-1", fecha, aviso)
 
     r = resumen_dengue(den, nac)
     defs, defs_ant = r["def"] or 0, r["def_ant"]
-    deps = den["deps"]
-    con_def = deps[deps["defunciones"] > 0].sort_values("defunciones", ascending=False)
-    detalle = (("En " if len(con_def) == 1 else "Principalmente en ") + _enumerar(con_def["nombre"].head(2))
-               if not con_def.empty else "Sin defunciones registradas")
-    a2 = _alerta("dengue", "Dengue · Defunciones", f"{_plural(defs, 'defunción', 'defunciones')} en {anio}", detalle,
-                 defs > 0 and (defs_ant is None or defs > defs_ant), f"{RUTA_DENGUE}?ver=defunciones", fecha, aviso)
+    a2 = _alerta("dengue", "Dengue · Defunciones", f"{_plural(defs, 'defunción', 'defunciones')} en {anio}",
+                 cambio_texto(defs, defs_ant, str(anio - 1)) if defs_ant else f"Acumulado de {anio}",
+                 defs > 0 and (defs_ant is None or defs > defs_ant),
+                 f"{RUTA_DENGUE}?ver=defunciones&ir=dengue-kpi-defunciones-valor", fecha, aviso)
     return [a1, a2]
 
 
@@ -4625,7 +4591,7 @@ def pagina_en_preparacion(seccion):
 
 def crear_marco():
     """Lo que siempre está en la página: la dirección (URL) y el espacio donde se dibuja cada página."""
-    return html.Div([dcc.Location(id="url", refresh=False), dcc.Store(id="arriba"),
+    return html.Div([dcc.Location(id="url", refresh=False), dcc.Store(id="arriba"), dcc.Store(id="destino"),
                      html.Div(id="pagina")])
 
 
@@ -5953,6 +5919,9 @@ CSS += """
 .alerta-desactualizada .alerta-ir{color:#485260}
 .alerta-ir .icono{width:13px;height:13px;transition:transform .18s ease}
 .alerta:hover .alerta-ir .icono{transform:translateX(3px)}
+/* Elemento al que lleva una alerta: se resalta unos segundos */
+.destacado-alerta{animation:destacado-alerta 3.4s ease-out 1;position:relative;z-index:2}
+@keyframes destacado-alerta{0%,45%{box-shadow:0 0 0 4px rgba(208,28,36,.6),0 12px 30px rgba(208,28,36,.22)}100%{box-shadow:0 0 0 0 rgba(208,28,36,0)}}
 /* Tarjetas de la portada: línea divisoria entre el título y la descripción */
 .tarjeta .tarjeta-texto{margin-top:2px;padding-top:9px;border-top:1px solid rgba(15,47,80,.12)}
 @supports (grid-template-rows:subgrid){   /* las líneas quedan a la misma altura en todas las tarjetas */
@@ -6022,6 +5991,27 @@ def registrar_navegacion(app, clima, base_id, inform, latam, costos, pronostico=
     # Al cambiar de página, empezar desde arriba
     app.clientside_callback("function(ruta){window.scrollTo(0, 0); return ruta;}",
                             Output("arriba", "data"), Input("url", "pathname"))
+    # Al llegar desde una alerta de la portada (?ir=<id>): espera a que el dato se dibuje, baja hasta su tarjeta o
+    # gráfico y lo resalta unos segundos.
+    app.clientside_callback(
+        'function(contenido, busqueda){'
+        '  var id = new URLSearchParams(busqueda || "").get("ir");'
+        '  if(!id){ return window.dash_clientside.no_update; }'
+        '  var intentos = 0;'
+        '  function ir(){'
+        '    var el = document.getElementById(id);'
+        '    var listo = el && (el.querySelector(".js-plotly-plot .main-svg") || el.textContent.trim() !== "");'
+        '    if(!listo && intentos++ < 60){ setTimeout(ir, 150); return; }'
+        '    if(!el){ return; }'
+        '    var caja = el.closest(".kpi, .panel") || el;'
+        '    caja.scrollIntoView({behavior: "smooth", block: "center"});'
+        '    caja.classList.remove("destacado-alerta"); void caja.offsetWidth; caja.classList.add("destacado-alerta");'
+        '    setTimeout(function(){ caja.classList.remove("destacado-alerta"); }, 3600);'
+        '  }'
+        '  setTimeout(ir, 300);'
+        '  return id;'
+        '}',
+        Output("destino", "data"), Input("pagina", "children"), State("url", "search"))
 
 
 # ---- 6.2 Índices climáticos ------------------------------------------------------------
