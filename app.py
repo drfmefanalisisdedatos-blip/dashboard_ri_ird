@@ -3936,6 +3936,8 @@ def grafico_barras_dengue(tabla, columna, unidad, elegido, tope=None):
     d = d.sort_values(columna, ascending=False)
     if tope:
         d = d.head(tope)
+    if elegido is not None and elegido in tabla.index and elegido not in d.index:
+        d = pd.concat([d, tabla.loc[[elegido]]])   # el elegido va al final, aunque no esté entre los primeros
     if d.empty:
         return figura_vacia("Sin datos para esta selección.")
     fig = go.Figure(go.Bar(
@@ -5272,7 +5274,8 @@ def crear_layout_dengue(den, indicador=None):
     f = FUENTE_DENGUE
     filas = [
         html.Div(className="fila", children=[
-            panel("dengue-graf-1", "", "dengue-1", alto=440, numero_grafico=1, fuente=f, nota_variable=True)]),
+            panel("dengue-graf-1", "", "dengue-1", alto=440, numero_grafico=1, fuente=f, nota_variable=True,
+                  leyenda=dcc.Store(id="dengue-scroll"))]),
         html.Div(className="fila fila-2", children=[
             panel("dengue-graf-2", "", "dengue-2", alto=640, numero_grafico=2, fuente=f, nota_variable=True),
             panel("dengue-graf-3", "", "dengue-3", alto=640, numero_grafico=3, fuente=f)]),
@@ -5922,6 +5925,7 @@ CSS += """
 /* Elemento al que lleva una alerta: se resalta unos segundos */
 .destacado-alerta{animation:destacado-alerta 3.4s ease-out 1;position:relative;z-index:2}
 @keyframes destacado-alerta{0%,45%{box-shadow:0 0 0 4px rgba(208,28,36,.6),0 12px 30px rgba(208,28,36,.22)}100%{box-shadow:0 0 0 0 rgba(208,28,36,0)}}
+.panel{scroll-margin-top:16px}   /* al bajar a un gráfico, queda un margen arriba */
 /* Tarjetas de la portada: línea divisoria entre el título y la descripción */
 .tarjeta .tarjeta-texto{margin-top:2px;padding-top:9px;border-top:1px solid rgba(15,47,80,.12)}
 @supports (grid-template-rows:subgrid){   /* las líneas quedan a la misma altura en todas las tarjetas */
@@ -6493,7 +6497,7 @@ def registrar_callbacks_latam(app, latam):
                 grafico_mapa_latam(tabla, pais, ind), f"Mapa del costo económico, {texto}", "(% del PBI)",
                 grafico_dispersion_latam(latam, p0, p1),
                 f"Número anual de desastres y costo económico en América Latina y el Caribe, {texto}",
-                "(Miles de millones de US$)",
+                "(Miles de millones de US$; toda la región, no cambia con el país elegido)",
                 grafico_tipos_zona(latam, p0, p1, zona, pais, "costo"),
                 f"Distribución del costo económico de los desastres por tipo según su origen {lugar}, {texto}",
                 "(% del costo total)",
@@ -6968,6 +6972,30 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                 f"(Número de casos{aviso})",
                 nota(f"cada serie anual se presenta por semana epidemiológica sobre el calendario de {anio}; en rojo, la "
                      "semana con el mayor número de casos de cada año. La última semana es preliminar (línea punteada)."))
+
+    # Al elegir un departamento, una provincia o un distrito, la página baja al mapa (Gráfico N.º 2), que es donde se
+    # ve la selección, y lo resalta un momento. Si el mapa ya está a la vista, no se mueve.
+    app.clientside_callback(
+        ('function(dep, prov, dist){'
+         '  var dc = window.dash_clientside;'
+         '  if((!dep || dep === "__NACIONAL__") && !prov && !dist){ return dc.no_update; }'
+         '  var intentos = 0;'
+         '  function ir(){'
+         '    var g = document.getElementById("dengue-graf-2");'
+         '    if(!g && intentos++ < 40){ setTimeout(ir, 150); return; }'
+         '    if(!g){ return; }'
+         '    var caja = g.closest(".panel") || g;'
+         '    var r = caja.getBoundingClientRect();'
+         '    if(r.top >= 0 && r.top < window.innerHeight * 0.45){ return; }'
+         '    caja.scrollIntoView({behavior: "smooth", block: "start"});'
+         '    caja.classList.remove("destacado-alerta"); void caja.offsetWidth; caja.classList.add("destacado-alerta");'
+         '    setTimeout(function(){ caja.classList.remove("destacado-alerta"); }, 3600);'
+         '  }'
+         '  setTimeout(ir, 250);'
+         '  return Date.now();'
+         '}').replace("__NACIONAL__", nacional),
+        Output("dengue-scroll", "data"), Input("dengue-dpto", "value"), Input("dengue-prov", "value"),
+        Input("dengue-dist", "value"), prevent_initial_call=True)
 
     # ---- Gráficos 2 (mapa) y 3 (ranking): por departamentos o por distritos ------------------------------------
     @lru_cache(maxsize=96)
