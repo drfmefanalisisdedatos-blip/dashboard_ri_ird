@@ -5926,6 +5926,7 @@ CSS += """
 .destacado-alerta{animation:destacado-alerta 3.4s ease-out 1;position:relative;z-index:2}
 @keyframes destacado-alerta{0%,45%{box-shadow:0 0 0 4px rgba(208,28,36,.6),0 12px 30px rgba(208,28,36,.22)}100%{box-shadow:0 0 0 0 rgba(208,28,36,0)}}
 .panel{scroll-margin-top:16px}   /* al bajar a un gráfico, queda un margen arriba */
+.unidad-aviso{color:#C8102E;font-weight:700}   /* aviso en rojo dentro del subtítulo de un gráfico */
 /* Tarjetas de la portada: línea divisoria entre el título y la descripción */
 .tarjeta .tarjeta-texto{margin-top:2px;padding-top:9px;border-top:1px solid rgba(15,47,80,.12)}
 @supports (grid-template-rows:subgrid){   /* las líneas quedan a la misma altura en todas las tarjetas */
@@ -6956,20 +6957,29 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
     # ---- Gráfico 1: evolución semanal ------------------------------------------------------------------------
     @app.callback(Output("dengue-graf-1", "figure"), Output("dengue-graf-1-titulo", "children"),
                   Output("dengue-graf-1-unidad", "children"), Output("dengue-graf-1-nota", "children"),
-                  Input("dengue-indicador", "value"), Input("dengue-dpto", "value"))
+                  Input("dengue-indicador", "value"), Input("dengue-dpto", "value"),
+                  Input("dengue-prov", "value"), Input("dengue-dist", "value"))
     @seguro
-    def actualizar_evolucion_dengue(indicador, dep):
+    def actualizar_evolucion_dengue(indicador, dep, prov=None, dist=None):
         serie = ambito_semanal(den, dep if dep in ambitos else nacional)
         lugar = "Perú" if serie == nacional else etiqueta_ambito(serie, nacional)
-        aviso = "" if serie == dep else "; total nacional"
+        # Con un departamento, provincia o distrito elegido, la serie semanal es de un ámbito mayor (el CDC-MINSA no
+        # la publica por distrito): el subtítulo lo dice en rojo. Con «Todo el Perú», no aparece.
+        de_mayor_ambito = serie != dep or prov in provincias or dist in distritos
+        nivel_serie = "nacional" if serie == nacional else "departamental"
+
+        def subtitulo(texto):
+            if not de_mayor_ambito:
+                return f"({texto})"
+            return [f"({texto}) ", html.Span(f"Serie disponible solo a nivel {nivel_serie}", className="unidad-aviso")]
         nota = lambda texto: [html.Strong("Nota: "), texto, html.Br()]
         if indicador == "defunciones":
             return (grafico_defunciones_semanales_dengue(den, serie),
-                    f"Defunciones semanales por dengue, {anio - 1}–{anio}: {lugar}", f"(Número de defunciones{aviso})",
+                    f"Defunciones semanales por dengue, {anio - 1}–{anio}: {lugar}", subtitulo("Número de defunciones"),
                     nota(f"barras: {anio}; línea discontinua: {anio - 1}. En azul, las últimas {SEMANAS_RECIENTES_DENGUE} "
                          "semanas epidemiológicas."))
         return (grafico_casos_semanales_dengue(den, serie), f"Casos semanales de dengue, {anio - 3}–{anio}: {lugar}",
-                f"(Número de casos{aviso})",
+                subtitulo("Número de casos"),
                 nota(f"cada serie anual se presenta por semana epidemiológica sobre el calendario de {anio}; en rojo, la "
                      "semana con el mayor número de casos de cada año. La última semana es preliminar (línea punteada)."))
 
