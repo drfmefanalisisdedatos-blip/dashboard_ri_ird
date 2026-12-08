@@ -5926,7 +5926,10 @@ CSS += """
 .destacado-alerta{animation:destacado-alerta 3.4s ease-out 1;position:relative;z-index:2}
 @keyframes destacado-alerta{0%,45%{box-shadow:0 0 0 4px rgba(208,28,36,.6),0 12px 30px rgba(208,28,36,.22)}100%{box-shadow:0 0 0 0 rgba(208,28,36,0)}}
 .panel{scroll-margin-top:16px}   /* al bajar a un gráfico, queda un margen arriba */
-.unidad-aviso{color:#C8102E;font-weight:700}   /* aviso en rojo dentro del subtítulo de un gráfico */
+/* Aviso en rojo intenso dentro del subtítulo de un gráfico; parpadea (se queda fijo si la PC pide menos animación) */
+.unidad-aviso{color:#E10600;font-weight:800;animation:unidad-parpadeo 1.1s ease-in-out infinite}
+@keyframes unidad-parpadeo{0%,100%{opacity:1}50%{opacity:.2}}
+@media (prefers-reduced-motion:reduce){.unidad-aviso{animation:none}}
 /* Tarjetas de la portada: línea divisoria entre el título y la descripción */
 .tarjeta .tarjeta-texto{margin-top:2px;padding-top:9px;border-top:1px solid rgba(15,47,80,.12)}
 @supports (grid-template-rows:subgrid){   /* las líneas quedan a la misma altura en todas las tarjetas */
