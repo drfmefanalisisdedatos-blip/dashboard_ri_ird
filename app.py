@@ -130,8 +130,8 @@ SECCIONES = [
      "etiquetas": ["SINPAD", "INDECI", "Nivel de emergencia"]},
     {"ruta": RUTA_DENGUE, "icono": "virus", "lista": True,
      "titulo": "Seguimiento del dengue",
-     "descripcion": "Casos y defunciones por dengue a nivel nacional, departamental y distrital (CDC-MINSA).",
-     "etiquetas": ["CDC-MINSA", "Dengue", "Semana epidemiológica"]},
+     "descripcion": "Casos y defunciones por dengue a nivel nacional, departamental y distrital (Ministerio de Salud).",
+     "etiquetas": ["Ministerio de Salud", "Dengue", "Semana epidemiológica"]},
     {"ruta": RUTA_ID, "icono": "medidor", "lista": True,
      "titulo": "Índices de desastres",
      "descripcion": "Indicadores e índices del riesgo de desastres a nivel nacional e internacional.",
@@ -458,7 +458,8 @@ ALIAS_LOCALIDADES = {
 # El tablero lee el Excel que arma tu scraper del CDC (CDC_Dengue_<fecha de corte>.xlsx, junto a app.py).
 # Para actualizarlo, sube a GitHub el Excel nuevo. Si hay varios, usa el de descarga más reciente (hoja «Leeme»).
 PATRON_DENGUE = "cdc_dengue"
-FUENTE_DENGUE = "Fuente: CDC-MINSA, Sala situacional de enfermedades metaxénicas. Elaboración: DRF-VMH."
+FUENTE_DENGUE = ("Fuente: Centro Nacional de Epidemiología, Prevención y Control de Enfermedades del Ministerio de "
+                 "Salud – Sala situacional de enfermedades metaxénicas. Elaboración: DRF-VMH.")
 COLORES_DENGUE = {"confirmado": "#B42318", "probable": "#F5A48B", "anterior": "#1F6FB2", "otros": "#C3CDD8",
                   "sin signos": "#F5A48B", "con signos": "#D9452B", "grave": "#6B0A0A",
                   "femenino": "#C2185B", "masculino": "#1F6FB2"}
@@ -3791,15 +3792,20 @@ def grafico_dias_pronostico(pron, dia, modo, dpto):
 
 
 AZUL_DENGUE, ROJO_DENGUE = "#1F5FBF", "#C00000"
-POB_DENGUE_TXT = "100 000 hab."
+POB_DENGUE_TXT = "cada 100 000 habitantes"   # «casos por cada 100 000 habitantes», como en la ayuda memoria
 GRISES_DENGUE = ["#7F7F7F", "#ABABAB", "#D3D3D3"]            # años anteriores: del más antiguo al más reciente
 ESCALA_DENGUE = [[0, "#FDE3D6"], [0.25, "#FBA98C"], [0.5, "#F2674A"], [0.75, "#C8231E"], [1, "#67000D"]]
-CORRER_ETIQUETAS_DENGUE = {"CALLAO": (-1.1, 0), "TUMBES": (0.95, -0.3), "LAMBAYEQUE": (-0.4, 0), "CAJAMARCA": (0.3, 0),
-                           "ANCASH": (-0.4, 0), "HUANUCO": (0.35, 0), "MOQUEGUA": (-0.25, 0.2), "TACNA": (0.15, -0.2)}
+CORRER_ETIQUETAS_DENGUE = {"CALLAO": (-1.1, 0), "TUMBES": (0.95, -0.3), "LAMBAYEQUE": (-1.8, 0.05),
+                           "CAJAMARCA": (0.45, 0), "ANCASH": (-0.4, 0), "HUANUCO": (0.35, 0), "MOQUEGUA": (-0.25, 0.2),
+                           "TACNA": (0.15, -0.2), "HUANCAVELICA": (-0.2, 0.15), "AYACUCHO": (0.05, -0.35),
+                           "APURIMAC": (0.25, 0.1)}
 SEMANAS_RECIENTES_DENGUE = 6                                  # «últimas semanas» (en azul en el gráfico 2)
-ABREVIATURAS_DENGUE = {"AMAZONAS": "Amaz.", "LAMBAYEQUE": "Lamb.", "CAJAMARCA": "Cajam.", "LA LIBERTAD": "La Lib.",
-                       "SAN MARTIN": "S. Martín", "HUANCAVELICA": "Huanc.", "AYACUCHO": "Ayac.", "APURIMAC": "Apur.",
-                       "AREQUIPA": "Areq.", "MOQUEGUA": "Moq.", "MADRE DE DIOS": "M. de Dios"}
+
+
+def etiqueta_mapa_dengue(nombre):
+    """Nombre completo del departamento en el mapa (sin abreviaturas). Los de dos o más palabras van en dos líneas:
+    'Madre de Dios' -> 'Madre<br>de Dios'."""
+    return nombre.replace(" ", "<br>", 1) if len(nombre) > 9 and " " in nombre else nombre
 
 
 def calendario_dengue(anio):
@@ -3996,7 +4002,7 @@ def grafico_mapa_departamentos_dengue(den, columna, decimales, sin_nombre, unida
         return numero(v, 0) if v >= 10 else numero(v, 1 if decimales == 0 else decimales)
     fig.add_trace(go.Scattergeo(
         lon=lon, lat=lat, mode="text", showlegend=False, hoverinfo="skip",
-        text=[f"<b>{ABREVIATURAS_DENGUE.get(x, d.at[x, 'nombre'])}<br>{valor(d.at[x, columna])}</b>" for x in lugares],
+        text=[f"<b>{etiqueta_mapa_dengue(d.at[x, 'nombre'])}<br>{valor(d.at[x, columna])}</b>" for x in lugares],
         textfont=dict(size=10, color=["#ffffff" if (d.at[x, columna] or 0) > tope * 0.55
                                       and x not in CORRER_ETIQUETAS_DENGUE else "#1b2733" for x in lugares])))
     fig.update_geos(fitbounds="locations", visible=False, bgcolor="rgba(0,0,0,0)", projection_type="mercator")
@@ -4109,11 +4115,11 @@ def grafico_mapa_distritos_dengue(den, indicador, dep, prov, dist, geo_dptos):
         tope = float(inc.max()) if inc.notna().any() and inc.max() > 0 else float(datos.loc[con, columna].max() if con else 1)
     def texto(i):
         if i not in datos.index:
-            return f"<b>{nombres.get(i, i)}</b><br>Sin datos del CDC"
+            return f"<b>{nombres.get(i, i)}</b><br>Sin datos del Ministerio de Salud"
         r = datos.loc[i]
         partes = [f"<b>{nombres.get(i, i)}</b>", f"Casos: {numero(r['casos'])}"]
         if not pd.isna(r["incidencia"]):
-            partes.append(f"Incidencia: {numero(r['incidencia'], 1)} por {POB_DENGUE_TXT}")
+            partes.append(f"Casos por {POB_DENGUE_TXT}: {numero(r['incidencia'], 1)}")
         if not pd.isna(r["defunciones"]):
             partes.append(f"Defunciones: {numero(r['defunciones'])}")
         return "<br>".join(partes)
@@ -5252,7 +5258,7 @@ def cabecera_dengue(den):
     """Banda azul: lugar y fecha, y una frase con los casos diagnosticados y las defunciones."""
     return html.Header(className="pron-hero", children=[
         html.Div(className="pron-hero-texto", children=[
-            html.P([icono("virus"), "Dengue · Sala situacional del CDC-MINSA"], className="pron-hero-antetitulo"),
+            html.P([icono("virus"), "Dengue · Sala situacional del Ministerio de Salud"], className="pron-hero-antetitulo"),
             html.H1(id="dengue-titulo"),
             html.P(id="dengue-sub", className="pron-hero-sub")])])
 
@@ -6887,7 +6893,10 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
         lugar = lugar_de(dep, prov, dist)
         pais = resumen_dengue(den, nacional)
         casos_pais, def_pais = pais["casos"] or 0, pais["def"] or 0
-        al = f"Al {fecha_corta(hasta)}"
+        al = f"Al {fecha_larga(hasta)}"
+        dia_mes = lambda f: f"{f.day} de {MESES_LARGOS[f.month - 1]}"
+        por_100 = lambda defs, casos: (f"{numero(defs / casos * 100, 2)} defunciones por cada 100 casos" if defs
+                                       else "Sin defunciones")
         unidad = html.Span(f" por {POB_DENGUE}", className="kpi-unidad")
         pct = lambda a, b: f"{numero(a / b * 100, 1)} %" if b else "—"
         if dist in distritos:                                   # ---- un distrito
@@ -6900,8 +6909,8 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             valores = [f"Casos de dengue {anio}", [html.Span(numero(casos))],
                        f"{al} · puesto {numero(puesto)} de {numero(len(ranking))} distritos" if puesto else al,
                        f"Defunciones {anio}", [html.Span(numero(defs))],
-                       f"Letalidad: {numero(defs / casos * 100, 2)} %" if casos else "Sin casos",
-                       f"Incidencia {anio}", [html.Span("—" if pd.isna(inc) else numero(inc)), unidad],
+                       por_100(defs, casos) if casos else "Sin casos",
+                       f"Casos por {POB_DENGUE}", [html.Span("—" if pd.isna(inc) else numero(inc))],
                        f"{nombre_visible(d)}: {numero(deps.at[d, 'incidencia'])}" if d in deps.index else "",
                        f"Participación en {nombre_visible(d)}", [html.Span(pct(casos, casos_dep) if casos_dep else "—")],
                        "del total de casos del departamento"]
@@ -6915,11 +6924,11 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                         casos, defs)
             valores = [f"Casos de dengue {anio}", [html.Span(numero(casos))], f"{al} · {pct(casos, casos_dep)} del departamento",
                        f"Defunciones {anio}", [html.Span(numero(defs))],
-                       f"Letalidad: {numero(defs / casos * 100, 2)} %" if casos else "Sin casos",
+                       por_100(defs, casos) if casos else "Sin casos",
                        "Distritos con casos", [html.Span(numero(len(con))), html.Span(f" de {len(z)}", className="kpi-unidad")],
                        "Distritos de la provincia",
                        "Distrito con más casos", top["distrito"].iloc[0] if not top.empty else "—",
-                       f"{numero(top['casos'].iloc[0])} casos · incidencia: {numero(top['incidencia'].iloc[0])}"
+                       f"{numero(top['casos'].iloc[0])} casos · {numero(top['incidencia'].iloc[0])} por {POB_DENGUE}"
                        if not top.empty else ""]
         elif d != NACIONAL:                                     # ---- un departamento
             fila = deps.loc[d] if (dep == d and d in deps.index) else None
@@ -6931,10 +6940,11 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
             sub = frase(f"En {lugar}, al {fecha_larga(hasta)}, se", casos, defs)
             valores = [f"Casos de dengue {anio}", [html.Span(numero(casos))], f"{al} · {pct(casos, casos_pais)} del país",
                        f"Defunciones {anio}", [html.Span(numero(defs))],
-                       f"{pct(defs, def_pais)} del país" + (f" · letalidad: {numero(defs / casos * 100, 2)} %" if casos else ""),
-                       f"Incidencia {anio}", [html.Span("—" if inc is None or pd.isna(inc) else numero(inc)), unidad],
+                       f"{pct(defs, def_pais)} del país" + (f" · {por_100(defs, casos)}" if casos else ""),
+                       f"Casos por {POB_DENGUE}", [html.Span("—" if inc is None or pd.isna(inc) else numero(inc))],
                        f"Perú: {numero(inc_pais)}" if inc_pais is not None else "",
-                       f"Mortalidad {anio}", [html.Span("—" if mort is None or pd.isna(mort) else numero(mort, 1)), unidad],
+                       f"Defunciones por {POB_DENGUE}",
+                       [html.Span("—" if mort is None or pd.isna(mort) else numero(mort, 1))],
                        f"Perú: {numero(mort_pais, 1)}" if mort_pais is not None else ""]
         else:                                                   # ---- todo el Perú
             se = den["se"]
@@ -6949,12 +6959,12 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                 f"{al} · " + cambio_texto(casos_pais, pais["casos_ant"], f"{anio - 1} a la misma fecha"),
                 f"Defunciones {anio}", [html.Span(numero(def_pais))],
                 cambio_texto(def_pais, pais["def_ant"], str(anio - 1))
-                + (f" · letalidad: {numero(pais['letalidad'], 2)} %" if pais["letalidad"] is not None else ""),
+                + (f" · {numero(pais['letalidad'], 2)} defunciones por cada 100 casos" if pais["letalidad"] is not None else ""),
                 f"Casos en las últimas {SEMANAS_RECIENTES_DENGUE} semanas", [html.Span(numero(c6))],
-                f"Del {fecha_corta(inicio_6, False)} al {fecha_corta(hasta, False)}"
+                f"Del {dia_mes(inicio_6)} al {dia_mes(hasta)}"
                 + (f" · {numero(c6 / casos_pais * 100, 0)} % del año" if casos_pais else ""),
-                "Incidencia nacional", [html.Span(numero(inc_pais) if inc_pais is not None else "—"), unidad],
-                (f"Mayor incidencia: {mayor['nombre']} ({numero(mayor['incidencia'])})" if mayor is not None else "")]
+                f"Casos por {POB_DENGUE}", [html.Span(numero(inc_pais) if inc_pais is not None else "—")],
+                (f"Valor más alto: {mayor['nombre']} ({numero(mayor['incidencia'])})" if mayor is not None else "")]
         return [lugar, f"{lugar}: dengue al {fecha_larga(hasta)}", sub] + valores
 
     # ---- Gráfico 1: evolución semanal ------------------------------------------------------------------------
@@ -7019,31 +7029,36 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
         defunciones = indicador == "defunciones"
         col = unidad = "defunciones" if defunciones else "casos"
         de_que = "Defunciones por dengue" if defunciones else "Casos de dengue"
-        nota_inc = ("incidencia = casos por cada 100 000 habitantes, según el CDC-MINSA.")
+        numero_de = "Número de defunciones por dengue" if defunciones else "Número de casos de dengue"
+        nota_inc = ("casos por cada 100 000 habitantes, con la población que publica el Centro Nacional de "
+                    "Epidemiología, Prevención y Control de Enfermedades del Ministerio de Salud.")
         if dist:
             prov = dist[:4]
         if d == NACIONAL and not prov and nivel != "distritos":           # ---- Perú por departamentos
             if defunciones:
                 mapa = grafico_mapa_departamentos_dengue(den, "mortalidad", 1, "Sin defunciones",
                                                          f"defunciones por {POB_DENGUE}", geo_dptos, d)
-                t2, u2 = f"Mortalidad por dengue por departamento, {anio}", f"(Defunciones por {POB_DENGUE})"
-                n2 = ("mortalidad = defunciones por cada 100 000 habitantes, con la población que usa el CDC para la "
-                      "incidencia." if den["pob_cdc"] else "mortalidad = defunciones por cada 100 000 habitantes.")
+                t2, u2 = (f"Defunciones por dengue por {POB_DENGUE}, {anio}",
+                          f"(Defunciones por {POB_DENGUE}, por departamento)")
+                n2 = ("defunciones por cada 100 000 habitantes, con la población que publica el Centro Nacional de "
+                      "Epidemiología, Prevención y Control de Enfermedades del Ministerio de Salud." if den["pob_cdc"]
+                      else "defunciones por cada 100 000 habitantes.")
             else:
                 mapa = grafico_mapa_departamentos_dengue(den, "incidencia", 0, "Sin casos", f"casos por {POB_DENGUE}",
                                                          geo_dptos, d)
-                t2, u2, n2 = f"Incidencia de dengue por departamento, {anio}", f"(Casos por {POB_DENGUE})", nota_inc
+                t2, u2, n2 = (f"Casos de dengue por {POB_DENGUE}, {anio}", f"(Casos por {POB_DENGUE}, por departamento)",
+                              nota_inc)
             barras = grafico_barras_dengue(deps, col, unidad, d)
-            t3, u3 = f"{de_que} por departamento, {anio}", f"(Número de {unidad})"
+            t3, u3 = f"{numero_de} por departamento, {anio}", f"(Número de {unidad})"
         elif d != NACIONAL and not prov and nivel != "distritos":         # ---- un departamento por provincias
             nombre = nombre_visible(d)
             mapa = grafico_mapa_provincias_dengue(den, indicador, d, geo_dptos)
-            t2, u2 = f"{de_que} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
-            n2 = (f"número de {unidad} por provincia (agregación de sus distritos). No se presenta la incidencia "
-                  "porque el CDC-MINSA no publica la población provincial.")
+            t2, u2 = f"{numero_de} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
+            n2 = (f"número de {unidad} por provincia (suma de sus distritos). No se presentan las cifras por cada 100 000 "
+                  "habitantes porque el Ministerio de Salud no publica la población por provincia.")
             tabla, _ = provincias_dengue(den, d)
             barras = grafico_barras_dengue(tabla, col, unidad, None)
-            t3, u3 = f"{de_que} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
+            t3, u3 = f"{numero_de} por provincia, {anio}: {nombre}", f"(Número de {unidad})"
         else:                                                              # ---- distritos
             if dist in distritos:
                 area = f"distrito de {distritos[dist][0]}"
@@ -7053,10 +7068,11 @@ def registrar_callbacks_dengue(app, den, geo_dptos):
                 area = "Perú" if d == NACIONAL else nombre_visible(d)
             mapa = grafico_mapa_distritos_dengue(den, indicador, d, prov, dist, geo_dptos)
             if defunciones:
-                t2, u2, n2 = (f"Defunciones por dengue por distrito, {anio}: {area}", "(Número de defunciones)",
+                t2, u2, n2 = (f"Número de defunciones por dengue por distrito, {anio}: {area}", "(Número de defunciones)",
                               "número de defunciones por dengue en cada distrito.")
             else:
-                t2, u2 = f"Incidencia de dengue por distrito, {anio}: {area}", f"(Casos por {POB_DENGUE})"
+                t2, u2 = (f"Casos de dengue por {POB_DENGUE} por distrito, {anio}: {area}",
+                          f"(Casos por {POB_DENGUE})")
                 n2 = (f"{nota_inc} La escala es la misma del mapa por departamentos (hasta "
                       f"{numero(deps['incidencia'].max())}); los distritos que la superan se representan con el tono "
                       "más oscuro.")
